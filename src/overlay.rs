@@ -140,6 +140,7 @@ impl eframe::App for Overlay {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let view = ui.max_rect();
+        ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
         let response = ui.allocate_rect(view, egui::Sense::drag());
         let painter = ui.painter();
 
@@ -275,7 +276,11 @@ pub fn apply(outcome: Outcome, image: &RgbaImage) -> Result<String, String> {
         return Ok(format!("pinned {}x{}", img.width(), img.height()));
     }
     if action == Action::Preview {
-        crate::clip::copy(&img)?;
+        // macOS: the preview process promises the image on the clipboard
+        // itself, so it can tell when it gets pasted.
+        if !cfg!(target_os = "macos") {
+            crate::clip::copy(&img)?;
+        }
         crate::clip::spawn_helper(&["preview", "-"], &crate::pin::encode_png(&img)?, "preview")?;
         return Ok(format!(
             "copied {}x{} to clipboard",

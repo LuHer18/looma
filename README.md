@@ -85,8 +85,13 @@ On Linux, Cmd means Ctrl.
 ### Preview card
 
 A floating card in the bottom-left corner. It does not take focus from the app
-you are in, so you can paste the capture right away. It stays until you close
-it. Drag it anywhere.
+you are in, so you can paste the capture right away. On macOS the card closes
+by itself once you paste the capture somewhere. Otherwise it stays until you
+close it. Drag it anywhere.
+
+Clipboard managers (Raycast, Maccy, …) do not record the capture while the card
+is open. That way their automatic read does not count as a paste. They get it
+when the card closes.
 
 | Button | Key | Action |
 |---|---|---|

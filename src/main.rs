@@ -14,6 +14,8 @@ mod daemon;
 mod editor;
 mod ocr;
 mod overlay;
+#[cfg(target_os = "macos")]
+mod pasteboard;
 mod pin;
 mod platform;
 mod preview;

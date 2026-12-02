@@ -6,6 +6,9 @@
 //! screenshot and its GPU texture) can exit right away. The card does not take
 //! focus when it appears, so the app the user was in keeps it and the
 //! already-copied capture can be pasted at once.
+//!
+//! On macOS the card puts the capture on the clipboard as a promise and closes
+//! itself once an app pastes it (see `pasteboard`).
 
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -104,7 +107,24 @@ pub fn run(img: RgbaImage) -> Result<(), String> {
             let thumb = cc
                 .egui_ctx
                 .load_texture("preview", pixels, egui::TextureOptions::LINEAR);
+            #[cfg(target_os = "macos")]
+            let promise = {
+                let ctx = cc.egui_ctx.clone();
+                crate::pin::encode_png(&img)
+                    .and_then(|png| {
+                        crate::pasteboard::promise_png(&png, move || ctx.request_repaint())
+                    })
+                    .inspect_err(|e| {
+                        eprintln!("warning: {e}; copying directly");
+                        if let Err(e) = crate::clip::copy(&img) {
+                            eprintln!("error: {e}");
+                        }
+                    })
+                    .ok()
+            };
             Ok(Box::new(Card {
+                #[cfg(target_os = "macos")]
+                promise,
                 img,
                 thumb,
                 placed: placed.is_some(),
@@ -142,6 +162,9 @@ const BUTTONS: [(Button, &str); 5] = [
 ];
 
 struct Card {
+    /// The capture promised on the clipboard; pasting it closes the card.
+    #[cfg(target_os = "macos")]
+    promise: Option<crate::pasteboard::Promise>,
     img: RgbaImage,
     thumb: egui::TextureHandle,
     /// Whether the window has been put in its corner yet.
@@ -161,8 +184,22 @@ impl eframe::App for Card {
         [0.0; 4]
     }
 
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        #[cfg(target_os = "macos")]
+        if let Some(p) = &self.promise {
+            p.settle();
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Pasted somewhere: the card has done its job (not while editing).
+        #[cfg(target_os = "macos")]
+        if matches!(self.mode, Mode::Card) && self.promise.as_ref().is_some_and(|p| p.pasted()) {
+            println!("pasted; closing preview");
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         if let Some(at) = self.close_at {
             if Instant::now() >= at {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);

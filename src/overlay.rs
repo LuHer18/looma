@@ -1,5 +1,7 @@
 //! Selection overlay: a borderless always-on-top window that shows the frozen
 //! screenshot, lets the user drag a region, and returns what to do with it.
+//! Releasing the mouse after dragging a region opens the preview card; keys
+//! act on the whole screen.
 //! The window is closed before the action runs so egui/GL memory is released.
 
 use std::path::{Path, PathBuf};
@@ -9,7 +11,6 @@ use image::RgbaImage;
 
 use crate::annotate::{self, Annotation};
 use crate::capture::{self, MonitorShot, Rect};
-use crate::editor::{self, Editor};
 use crate::platform;
 
 /// What the user asked for when leaving the overlay.
@@ -18,11 +19,13 @@ pub enum Action {
     Copy,
     Save,
     Pin,
+    /// Copy, then show the preview card with more actions.
+    Preview,
     Cancel,
 }
 
 /// The decision plus the region and annotations (image pixels of the cropped
-/// region) it applies to. `annotations` is empty without editor mode.
+/// region) it applies to. `annotations` is empty unless it came from the editor.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outcome {
     pub action: Action,
@@ -64,7 +67,6 @@ pub fn run(shot: &MonitorShot) -> Result<Outcome, String> {
     let pixels =
         egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], shot.image.as_raw());
     let result = std::rc::Rc::new(std::cell::RefCell::new(Outcome::cancel()));
-    let source = shot.image.clone();
     let out = result.clone();
     let focus = std::rc::Rc::new(platform::remember_focus());
     let focus_app = focus.clone();
@@ -79,10 +81,8 @@ pub fn run(shot: &MonitorShot) -> Result<Outcome, String> {
             Ok(Box::new(Overlay {
                 texture,
                 image_size: [w, h],
-                source,
                 drag_start: None,
                 selection: None,
-                editor: None,
                 result: out,
                 focus: focus_app,
             }))
@@ -92,15 +92,14 @@ pub fn run(shot: &MonitorShot) -> Result<Outcome, String> {
     Ok(result.replace(Outcome::cancel()))
 }
 
+/// Smallest drag (points, each side) that counts as a region selection.
+const MIN_SELECTION: f32 = 4.0;
+
 struct Overlay {
     texture: egui::TextureHandle,
     image_size: [u32; 2],
-    /// Full screenshot, used to crop the region when entering editor mode.
-    source: RgbaImage,
     drag_start: Option<egui::Pos2>,
     selection: Option<egui::Rect>,
-    /// Editor mode: the editor and the region (image pixels) it was cropped from.
-    editor: Option<(Editor, Rect)>,
     result: std::rc::Rc<std::cell::RefCell<Outcome>>,
     focus: std::rc::Rc<platform::FocusGuard>,
 }
@@ -122,9 +121,10 @@ impl Overlay {
         to_pixels(sel, view, self.image_size)
     }
 
+    /// A region big enough to be deliberate (not a stray click).
     fn has_selection(&self) -> bool {
         self.selection
-            .is_some_and(|r| r.width() >= 1.0 && r.height() >= 1.0)
+            .is_some_and(|r| r.width() >= MIN_SELECTION && r.height() >= MIN_SELECTION)
     }
 
     fn plain(action: Action, rect: Rect) -> Outcome {
@@ -139,28 +139,6 @@ impl Overlay {
 impl eframe::App for Overlay {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if let Some((editor, rect)) = &mut self.editor {
-            let done = editor
-                .show(ui)
-                .map(|ev| (ev, *rect, editor.annotations().to_vec()));
-            if let Some((ev, rect, annotations)) = done {
-                let action = match ev {
-                    editor::Event::Copy => Action::Copy,
-                    editor::Event::Save => Action::Save,
-                    editor::Event::Pin => Action::Pin,
-                    editor::Event::Cancel => Action::Cancel,
-                };
-                self.finish(
-                    &ctx,
-                    Outcome {
-                        action,
-                        rect,
-                        annotations,
-                    },
-                );
-            }
-            return;
-        }
         let view = ui.max_rect();
         let response = ui.allocate_rect(view, egui::Sense::drag());
         let painter = ui.painter();
@@ -179,6 +157,13 @@ impl eframe::App for Overlay {
             && response.dragged()
         {
             self.selection = Some(egui::Rect::from_two_pos(start, now));
+        }
+        if response.drag_stopped() {
+            if self.has_selection() {
+                self.finish(&ctx, Self::plain(Action::Preview, self.pixel_rect(view)));
+                return;
+            }
+            self.selection = None;
         }
 
         // Dim everything outside the selection.
@@ -210,37 +195,27 @@ impl eframe::App for Overlay {
         painter.text(
             view.center_bottom() - egui::vec2(0.0, 24.0),
             egui::Align2::CENTER_BOTTOM,
-            "Drag to select · E edit · Enter/Cmd+C copy · Cmd+S save · Cmd+P pin · Esc cancel",
+            "Drag to select a region · Enter/Cmd+C copy screen · Cmd+S save screen · Esc cancel",
             egui::FontId::proportional(14.0),
             egui::Color32::WHITE,
         );
 
-        let (copy, save, pin, cancel, edit) = ctx.input(|i| {
+        let (copy, save, cancel) = ctx.input(|i| {
             let cmd = i.modifiers.command;
             (
                 i.key_pressed(egui::Key::Enter)
                     || (cmd && i.key_pressed(egui::Key::C))
                     || i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
                 cmd && i.key_pressed(egui::Key::S),
-                cmd && i.key_pressed(egui::Key::P),
                 i.key_pressed(egui::Key::Escape),
-                !cmd && i.key_pressed(egui::Key::E),
             )
         });
         if cancel {
             self.finish(&ctx, Outcome::cancel());
         } else if save {
             self.finish(&ctx, Self::plain(Action::Save, self.pixel_rect(view)));
-        } else if pin && self.has_selection() {
-            // Pinning the whole screen would just cover it; require a region.
-            self.finish(&ctx, Self::plain(Action::Pin, self.pixel_rect(view)));
         } else if copy {
             self.finish(&ctx, Self::plain(Action::Copy, self.pixel_rect(view)));
-        } else if edit && self.has_selection() {
-            let rect = self.pixel_rect(view);
-            if let Some(crop) = capture::crop(&self.source, rect) {
-                self.editor = Some((Editor::new(&ctx, crop), rect));
-            }
         }
     }
 }
@@ -296,8 +271,17 @@ pub fn apply(outcome: Outcome, image: &RgbaImage) -> Result<String, String> {
     }
     let img = render(image, outcome.rect, &outcome.annotations).ok_or("empty selection")?;
     if action == Action::Pin {
-        crate::clip::spawn_with_png(&["pin", "-"], &crate::pin::encode_png(&img)?, "pin")?;
+        crate::clip::spawn_helper(&["pin", "-"], &crate::pin::encode_png(&img)?, "pin")?;
         return Ok(format!("pinned {}x{}", img.width(), img.height()));
+    }
+    if action == Action::Preview {
+        crate::clip::copy(&img)?;
+        crate::clip::spawn_helper(&["preview", "-"], &crate::pin::encode_png(&img)?, "preview")?;
+        return Ok(format!(
+            "copied {}x{} to clipboard",
+            img.width(),
+            img.height()
+        ));
     }
     if action == Action::Save {
         let home = std::env::var_os("HOME").ok_or("HOME is not set")?;

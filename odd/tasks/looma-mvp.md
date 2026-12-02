@@ -11,6 +11,7 @@ Architecture: tiny resident daemon (tray + global hotkey, no GPU) spawns a short
 - S6: MVP: "Pin flotante de captura" ("Ventana siempre-encima con la captura, como Shottr.")
 - S7: Trigger: "Daemon con tray + hotkey global" ("Experiencia Shottr; daemon liviano, egui solo al capturar.")
 - S8 (out of MVP): "Extras: OCR, color picker, regla de píxeles"
+- S9: "Cuando tome la captura queria ver algo asi" (screenshot: floating dark card with ✕, drag grip, thumbnail, buttons edit/copy/save/OCR/pin). Answers: appears "Al soltar el mouse"; "Sí, copiar al aparecer"; OCR "Implementarlo ahora"; "Abajo a la izquierda, sin auto-cierre".
 
 ## Tasks
 - T1 [S1,S3] Scaffold: git, cargo binary `looma` with subcommands `daemon`, `capture`, `pin <png>` — inline — commit: d6a8248 (done)
@@ -19,6 +20,7 @@ Architecture: tiny resident daemon (tray + global hotkey, no GPU) spawns a short
 - T4 [S5] Annotation editor: arrow, rect, text, blur/pixelate, highlighter; flatten to PNG — inline + workers — commit: 98f8bf0 (done; verified on macOS by user)
 - T5 [S6] Pin window: always-on-top borderless image window — worker + inline — commit: 6ac7b63 (done; verified on macOS by user)
 - T6 [S7,S3] Daemon: tray (macOS tray-icon, Linux ksni/SNI) + global hotkey (global-hotkey on macOS/X11, GlobalShortcuts portal on Wayland, fallback: DE shortcut running `looma capture`); spawns child process — inline — commit: T6a 8ab5fb3 (done; verify PASS headless, manual tray/hotkey test pending on macOS); T6b: see L17 (done; Linux runtime unverified)
+- T8 [S9,S8] Preview card after region capture (`looma preview -` process): auto-copy, edit (editor moves from overlay into the card), copy, save, OCR (macOS Vision, Linux tesseract CLI), pin — inline — commit: pending (automated checks PASS; click-through by user pending)
 - T7 [S3] Measure idle/active RSS & CPU, README with install/permissions notes — inline — commit: see L19 (done; interactive capture footprint not measured)
 
 ## Log
@@ -41,3 +43,5 @@ Architecture: tiny resident daemon (tray + global hotkey, no GPU) spawns a short
 - L17: T6b: Linux tray via ksni (SNI over D-Bus, pure-Rust zbus; Capture/Quit menu, click = capture); Wayland skips the global hotkey (WAYLAND_DISPLAY set) and tells the user to bind `looma capture` as a DE shortcut (GlobalShortcuts portal deferred); `looma clip` helper per L16; pin spawn reuses clip::spawn_with_png; repo run through rustfmt. macOS: 48 tests pass, clippy clean. `cargo check --target x86_64-unknown-linux-gnu` is blocked on macOS by libspa-sys (xcap's pipewire dep needs Linux headers) — Linux build + runtime must be verified on a Linux machine.
 - L18: PR #4 (T6) merged into main by user request ("haz el merge y seguimos con T7"), merge commit e863e66.
 - L19: T7 measurements (macOS, release, 2940x1912 Retina): daemon idle 0% CPU, phys_footprint 12 MB (RSS 72 MB); pin 1200x900 idle 0%, 69 MB; `capture --save` 0.56 s, 79 MB peak RSS; binary 3.9 MB. Found + fixed: a full-screen-sized pin kept repainting (~9% CPU, 332 MB) because the window asked for more than the screen; pins now scale down to 90% of the monitor (full-screen pin: 0% CPU, 226 MB). README.md added (build, Linux deps — unverified, usage/keys, macOS Screen Recording, Wayland shortcut/clipboard notes). Interactive `looma capture` footprint needs a human at the overlay — not measured.
+- L20: PR #5 (T7) merged into main by user request, merge commit 8ea04c9.
+- L21: T8 built. Overlay: releasing a drag ≥4pt opens the card (overlay editor/E/Cmd+P removed; keys now act on the whole screen). Card: separate process, transparent rounded window, vector-drawn icons, macOS Accessory + activate_ignoring_other_apps(false) so focus stays in the user's app (checked: frontmost stayed ghostty). Idle 0% CPU, 54 MB. OCR via objc2-vision, threaded; first run ~26 s (model load), then 0.14 s; text clipboard via `looma clip --text` on Linux.

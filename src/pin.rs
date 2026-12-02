@@ -22,7 +22,10 @@ pub fn load(source: &Source) -> Result<RgbaImage, String> {
         }
         Source::Stdin => {
             let mut buf = Vec::new();
-            std::io::stdin().lock().read_to_end(&mut buf).map_err(|e| format!("reading stdin: {e}"))?;
+            std::io::stdin()
+                .lock()
+                .read_to_end(&mut buf)
+                .map_err(|e| format!("reading stdin: {e}"))?;
             buf
         }
     };
@@ -37,13 +40,18 @@ pub fn decode_png(bytes: &[u8]) -> Result<RgbaImage, String> {
 
 pub fn encode_png(img: &RgbaImage) -> Result<Vec<u8>, String> {
     let mut out = Cursor::new(Vec::new());
-    img.write_to(&mut out, image::ImageFormat::Png).map_err(|e| format!("encoding PNG: {e}"))?;
+    img.write_to(&mut out, image::ImageFormat::Png)
+        .map_err(|e| format!("encoding PNG: {e}"))?;
     Ok(out.into_inner())
 }
 
 /// Window inner size in points that shows `px` image pixels 1:1 at `pixels_per_point`.
 pub fn inner_size(px: [u32; 2], pixels_per_point: f32) -> egui::Vec2 {
-    let ppp = if pixels_per_point.is_finite() && pixels_per_point > 0.0 { pixels_per_point } else { 1.0 };
+    let ppp = if pixels_per_point.is_finite() && pixels_per_point > 0.0 {
+        pixels_per_point
+    } else {
+        1.0
+    };
     egui::vec2(px[0] as f32 / ppp, px[1] as f32 / ppp)
 }
 
@@ -59,14 +67,21 @@ pub fn run(img: RgbaImage) -> Result<(), String> {
             .with_inner_size(inner_size(px, 1.0)),
         ..Default::default()
     };
-    let pixels = egui::ColorImage::from_rgba_unmultiplied([px[0] as usize, px[1] as usize], img.as_raw());
+    let pixels =
+        egui::ColorImage::from_rgba_unmultiplied([px[0] as usize, px[1] as usize], img.as_raw());
     drop(img);
     eframe::run_native(
         "looma pin",
         options,
         Box::new(move |cc| {
-            let texture = cc.egui_ctx.load_texture("pin", pixels, egui::TextureOptions::NEAREST);
-            Ok(Box::new(Pin { texture, px, sized_for: None }))
+            let texture = cc
+                .egui_ctx
+                .load_texture("pin", pixels, egui::TextureOptions::NEAREST);
+            Ok(Box::new(Pin {
+                texture,
+                px,
+                sized_for: None,
+            }))
         }),
     )
     .map_err(|e| format!("pin: {e}"))
@@ -111,9 +126,15 @@ mod tests {
 
     #[test]
     fn inner_size_is_one_to_one_physical_pixels() {
-        assert_eq!(inner_size([200, 100], 1.0), eframe::egui::vec2(200.0, 100.0));
+        assert_eq!(
+            inner_size([200, 100], 1.0),
+            eframe::egui::vec2(200.0, 100.0)
+        );
         assert_eq!(inner_size([200, 100], 2.0), eframe::egui::vec2(100.0, 50.0));
-        assert_eq!(inner_size([300, 150], 1.5), eframe::egui::vec2(200.0, 100.0));
+        assert_eq!(
+            inner_size([300, 150], 1.5),
+            eframe::egui::vec2(200.0, 100.0)
+        );
     }
 
     #[test]
@@ -140,6 +161,9 @@ mod tests {
     #[test]
     fn load_reports_missing_file() {
         let err = load(&Source::File("/nonexistent/looma-test.png".into())).unwrap_err();
-        assert!(err.starts_with("reading /nonexistent/looma-test.png: "), "{err}");
+        assert!(
+            err.starts_with("reading /nonexistent/looma-test.png: "),
+            "{err}"
+        );
     }
 }

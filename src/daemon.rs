@@ -1,8 +1,12 @@
 //! `looma daemon`: resident trigger process (S7) with no egui/GL context (S3).
 //!
 //! A winit event loop that never creates a window waits for a global hotkey
-//! (and, on macOS, tray menu clicks) and spawns `looma capture` as a child
-//! process, one at a time. All GPU work lives in that short-lived child.
+//! and tray menu clicks (macOS menu bar, Linux StatusNotifierItem) and spawns
+//! `looma capture` as a child process, one at a time. All GPU work lives in
+//! that short-lived child.
+//!
+//! Wayland forbids global key grabs, so there the hotkey is not registered:
+//! bind `looma capture` to a shortcut in the desktop settings instead.
 
 use std::process::{Child, Command, Stdio};
 
@@ -17,7 +21,6 @@ use winit::window::WindowId;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UserEvent {
     Capture,
-    #[cfg(target_os = "macos")]
     Quit,
 }
 
@@ -29,6 +32,12 @@ fn hotkey_spec() -> (Modifiers, Code) {
         Modifiers::CONTROL
     };
     (primary | Modifiers::SHIFT, Code::Digit2)
+}
+
+/// Whether a global hotkey can be grabbed: not inside a Linux Wayland session
+/// (`WAYLAND_DISPLAY` set), where key grabs are not allowed.
+fn hotkey_supported(wayland_display: Option<&std::ffi::OsStr>) -> bool {
+    !(cfg!(target_os = "linux") && wayland_display.is_some())
 }
 
 /// Something that can report whether it is still running (a child process).
@@ -80,12 +89,11 @@ fn spawn_capture() -> Result<Child, String> {
 }
 
 /// Pixel size of the (square) tray icon.
-#[cfg(target_os = "macos")]
 const ICON_SIZE: u32 = 18;
 
 /// Monochrome template icon (RGBA, black + alpha): a viewfinder with four
 /// corner brackets and a centre dot. macOS tints template icons itself.
-#[cfg(target_os = "macos")]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn icon_rgba() -> Vec<u8> {
     let n = ICON_SIZE;
     let (lo, hi, arm) = (2, n - 3, 5); // bracket box [lo, hi], arm length
@@ -104,6 +112,67 @@ fn icon_rgba() -> Vec<u8> {
         }
     }
     px
+}
+
+/// The template icon as SNI pixmap data (ARGB32, network byte order) drawn in
+/// a light grey, which reads on the dark panels most Linux desktops use.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn argb_light(rgba: &[u8]) -> Vec<u8> {
+    rgba.chunks(4)
+        .flat_map(|p| [p[3], 0xE6, 0xE6, 0xE6])
+        .collect()
+}
+
+/// Linux tray (StatusNotifierItem over D-Bus): click or "Capture" starts a
+/// capture, "Quit looma" stops the daemon.
+#[cfg(target_os = "linux")]
+struct LinuxTray(EventLoopProxy<UserEvent>);
+
+#[cfg(target_os = "linux")]
+impl ksni::Tray for LinuxTray {
+    fn id(&self) -> String {
+        "looma".into()
+    }
+    fn title(&self) -> String {
+        "looma".into()
+    }
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        let n = ICON_SIZE as i32;
+        vec![ksni::Icon {
+            width: n,
+            height: n,
+            data: argb_light(&icon_rgba()),
+        }]
+    }
+    fn activate(&mut self, _x: i32, _y: i32) {
+        let _ = self.0.send_event(UserEvent::Capture);
+    }
+    fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+        use ksni::menu::StandardItem;
+        let item = |label: &str, ev: UserEvent| {
+            StandardItem {
+                label: label.into(),
+                activate: Box::new(move |t: &mut Self| {
+                    let _ = t.0.send_event(ev);
+                }),
+                ..Default::default()
+            }
+            .into()
+        };
+        vec![
+            item("Capture", UserEvent::Capture),
+            ksni::MenuItem::Separator,
+            item("Quit looma", UserEvent::Quit),
+        ]
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn spawn_linux_tray(
+    proxy: EventLoopProxy<UserEvent>,
+) -> Result<ksni::blocking::Handle<LinuxTray>, String> {
+    use ksni::blocking::TrayMethods;
+    LinuxTray(proxy).spawn().map_err(|e| format!("tray: {e}"))
 }
 
 struct App {
@@ -177,10 +246,8 @@ impl ApplicationHandler<UserEvent> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::Capture => self.trigger_capture(),
-            #[cfg(target_os = "macos")]
             UserEvent::Quit => event_loop.exit(),
         }
-        let _ = event_loop; // unused on platforms without a Quit event
     }
 
     fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
@@ -211,13 +278,27 @@ pub fn run() -> Result<(), String> {
     }
     let event_loop = builder.build().map_err(|e| format!("event loop: {e}"))?;
 
-    let _hotkey = match register_hotkey(event_loop.create_proxy()) {
-        Ok(m) => Some(m),
-        Err(e) => {
-            eprintln!("looma daemon: warning: could not register the global hotkey: {e}");
-            None
+    let _hotkey = if !hotkey_supported(std::env::var_os("WAYLAND_DISPLAY").as_deref()) {
+        eprintln!(
+            "looma daemon: Wayland does not allow global hotkeys; bind `looma capture` \
+             to a shortcut in your desktop settings (the tray menu also works)"
+        );
+        None
+    } else {
+        match register_hotkey(event_loop.create_proxy()) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                eprintln!("looma daemon: warning: could not register the global hotkey: {e}");
+                None
+            }
         }
     };
+
+    // Kept alive for the daemon's lifetime; dropping the handle removes the tray.
+    #[cfg(target_os = "linux")]
+    let _tray = spawn_linux_tray(event_loop.create_proxy())
+        .inspect_err(|e| eprintln!("looma daemon: warning: {e} (no StatusNotifier host?)"))
+        .ok();
 
     let mut app = App {
         gate: Gate::new(),
@@ -285,14 +366,32 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[test]
+    fn hotkey_skipped_only_on_linux_wayland() {
+        let wl = Some(std::ffi::OsStr::new("wayland-0"));
+        assert!(hotkey_supported(None));
+        assert_eq!(hotkey_supported(wl), !cfg!(target_os = "linux"));
+    }
+
+    #[test]
+    fn argb_icon_is_light_and_keeps_alpha() {
+        let argb = argb_light(&icon_rgba());
+        assert_eq!(argb.len(), (ICON_SIZE * ICON_SIZE * 4) as usize);
+        for (a, r) in argb.chunks(4).zip(icon_rgba().chunks(4)) {
+            assert_eq!(a[0], r[3], "alpha first (ARGB)");
+            if r[3] == 255 {
+                assert_eq!(&a[1..], &[0xE6, 0xE6, 0xE6]);
+            }
+        }
+    }
+
     #[test]
     fn icon_is_rgba_template_sized() {
         let px = icon_rgba();
         assert_eq!(px.len(), (ICON_SIZE * ICON_SIZE * 4) as usize);
         let alphas: Vec<u8> = px.chunks(4).map(|p| p[3]).collect();
-        assert!(alphas.iter().any(|&a| a == 255), "has drawn pixels");
-        assert!(alphas.iter().any(|&a| a == 0), "has transparent pixels");
+        assert!(alphas.contains(&255), "has drawn pixels");
+        assert!(alphas.contains(&0), "has transparent pixels");
         assert!(
             px.chunks(4).all(|p| p[..3] == [0, 0, 0]),
             "monochrome black"

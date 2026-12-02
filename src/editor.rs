@@ -59,10 +59,16 @@ pub struct ImageMap {
 
 impl ImageMap {
     pub fn to_screen(self, p: Point) -> egui::Pos2 {
-        egui::pos2(self.origin.x + p.0 * self.scale, self.origin.y + p.1 * self.scale)
+        egui::pos2(
+            self.origin.x + p.0 * self.scale,
+            self.origin.y + p.1 * self.scale,
+        )
     }
     pub fn to_image(self, s: egui::Pos2) -> Point {
-        ((s.x - self.origin.x) / self.scale, (s.y - self.origin.y) / self.scale)
+        (
+            (s.x - self.origin.x) / self.scale,
+            (s.y - self.origin.y) / self.scale,
+        )
     }
     pub fn screen_rect(&self, img: [u32; 2]) -> egui::Rect {
         egui::Rect::from_min_max(self.origin, self.to_screen((img[0] as f32, img[1] as f32)))
@@ -75,7 +81,10 @@ pub fn fit(avail: egui::Rect, img: [u32; 2], max_scale: f32) -> ImageMap {
     let (w, h) = (img[0].max(1) as f32, img[1].max(1) as f32);
     let scale = (avail.width() / w).min(avail.height() / h).min(max_scale);
     let size = egui::vec2(w * scale, h * scale);
-    ImageMap { origin: avail.center() - size / 2.0, scale }
+    ImageMap {
+        origin: avail.center() - size / 2.0,
+        scale,
+    }
 }
 
 pub fn clamp_point(p: Point, img: [u32; 2]) -> Point {
@@ -84,19 +93,44 @@ pub fn clamp_point(p: Point, img: [u32; 2]) -> Point {
 
 /// Annotation produced by dragging `start`..`end` (image pixels) with `tool`.
 /// `None` for text (click-driven) and for drags too small to be intentional.
-pub fn drag_annotation(tool: Tool, start: Point, end: Point, style: Style, img: [u32; 2]) -> Option<Annotation> {
+pub fn drag_annotation(
+    tool: Tool,
+    start: Point,
+    end: Point,
+    style: Style,
+    img: [u32; 2],
+) -> Option<Annotation> {
     let (start, end) = (clamp_point(start, img), clamp_point(end, img));
-    let (min, max) = ((start.0.min(end.0), start.1.min(end.1)), (start.0.max(end.0), start.1.max(end.1)));
+    let (min, max) = (
+        (start.0.min(end.0), start.1.min(end.1)),
+        (start.0.max(end.0), start.1.max(end.1)),
+    );
     let (dx, dy) = (max.0 - min.0, max.1 - min.1);
     let boxed = dx >= MIN_DRAG && dy >= MIN_DRAG;
     let [r, g, b, _] = style.rgba();
     match tool {
-        Tool::Arrow if dx.hypot(dy) >= MIN_DRAG => {
-            Some(Annotation::Arrow { from: start, to: end, color: style.rgba(), width: style.stroke() })
-        }
-        Tool::Rect if boxed => Some(Annotation::Rect { min, max, color: style.rgba(), width: style.stroke() }),
-        Tool::Highlight if boxed => Some(Annotation::Highlight { min, max, color: [r, g, b, HIGHLIGHT_ALPHA] }),
-        Tool::Pixelate if boxed => Some(Annotation::Pixelate { min, max, block: PIXELATE_BLOCK }),
+        Tool::Arrow if dx.hypot(dy) >= MIN_DRAG => Some(Annotation::Arrow {
+            from: start,
+            to: end,
+            color: style.rgba(),
+            width: style.stroke(),
+        }),
+        Tool::Rect if boxed => Some(Annotation::Rect {
+            min,
+            max,
+            color: style.rgba(),
+            width: style.stroke(),
+        }),
+        Tool::Highlight if boxed => Some(Annotation::Highlight {
+            min,
+            max,
+            color: [r, g, b, HIGHLIGHT_ALPHA],
+        }),
+        Tool::Pixelate if boxed => Some(Annotation::Pixelate {
+            min,
+            max,
+            block: PIXELATE_BLOCK,
+        }),
         _ => None,
     }
 }
@@ -107,13 +141,21 @@ pub fn text_annotation(pos: Point, text: &str, style: Style, img: [u32; 2]) -> O
     if text.is_empty() {
         return None;
     }
-    Some(Annotation::Text { pos: clamp_point(pos, img), text: text.to_string(), color: style.rgba(), size: style.text_size() })
+    Some(Annotation::Text {
+        pos: clamp_point(pos, img),
+        text: text.to_string(),
+        color: style.rgba(),
+        size: style.text_size(),
+    })
 }
 
 /// Number of leading annotations that must be pre-rendered because the last
 /// `Pixelate` among them samples everything drawn before it.
 pub fn pixelate_prefix(annotations: &[Annotation]) -> usize {
-    annotations.iter().rposition(|a| matches!(a, Annotation::Pixelate { .. })).map_or(0, |i| i + 1)
+    annotations
+        .iter()
+        .rposition(|a| matches!(a, Annotation::Pixelate { .. }))
+        .map_or(0, |i| i + 1)
 }
 
 /// Arrow shaft end and head triangle, matching `annotate::flatten`'s arrow.
@@ -176,7 +218,10 @@ fn color32(c: Color) -> egui::Color32 {
 }
 
 fn color_image(img: &image::RgbaImage) -> egui::ColorImage {
-    egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw())
+    egui::ColorImage::from_rgba_unmultiplied(
+        [img.width() as usize, img.height() as usize],
+        img.as_raw(),
+    )
 }
 
 impl Editor {
@@ -205,7 +250,8 @@ impl Editor {
         let n = pixelate_prefix(&self.annotations);
         if self.annotations[..n] != self.baked[..] {
             let img = crate::annotate::flatten(&self.crop, &self.annotations[..n]);
-            self.texture.set(color_image(&img), egui::TextureOptions::LINEAR);
+            self.texture
+                .set(color_image(&img), egui::TextureOptions::LINEAR);
             self.baked = self.annotations[..n].to_vec();
         }
     }
@@ -226,10 +272,20 @@ impl Editor {
             }
             ui.separator();
             for (i, c) in PALETTE.iter().enumerate() {
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+                let (rect, resp) =
+                    ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
                 ui.painter().rect_filled(rect.shrink(2.0), 4.0, color32(*c));
-                let (w, shade) = if self.style.color == i { (2.0, 255) } else { (1.0, 110) };
-                ui.painter().rect_stroke(rect.shrink(1.0), 4.0, egui::Stroke::new(w, egui::Color32::from_gray(shade)), egui::StrokeKind::Inside);
+                let (w, shade) = if self.style.color == i {
+                    (2.0, 255)
+                } else {
+                    (1.0, 110)
+                };
+                ui.painter().rect_stroke(
+                    rect.shrink(1.0),
+                    4.0,
+                    egui::Stroke::new(w, egui::Color32::from_gray(shade)),
+                    egui::StrokeKind::Inside,
+                );
                 if resp.clicked() {
                     self.style.color = i;
                 }
@@ -264,15 +320,35 @@ impl Editor {
         let s = |p: Point| map.to_screen(p);
         let rect = |min: Point, max: Point| egui::Rect::from_two_pos(s(min), s(max));
         match a {
-            Annotation::Arrow { from, to, color, width } => {
+            Annotation::Arrow {
+                from,
+                to,
+                color,
+                width,
+            } => {
                 if let Some((base, tri)) = arrow_geometry(*from, *to, *width) {
                     let c = color32(*color);
-                    painter.line_segment([s(*from), s(base)], egui::Stroke::new(width * map.scale, c));
-                    painter.add(egui::Shape::convex_polygon(tri.iter().map(|p| s(*p)).collect(), c, egui::Stroke::NONE));
+                    painter
+                        .line_segment([s(*from), s(base)], egui::Stroke::new(width * map.scale, c));
+                    painter.add(egui::Shape::convex_polygon(
+                        tri.iter().map(|p| s(*p)).collect(),
+                        c,
+                        egui::Stroke::NONE,
+                    ));
                 }
             }
-            Annotation::Rect { min, max, color, width } => {
-                painter.rect_stroke(rect(*min, *max), 0.0, egui::Stroke::new(width * map.scale, color32(*color)), egui::StrokeKind::Middle);
+            Annotation::Rect {
+                min,
+                max,
+                color,
+                width,
+            } => {
+                painter.rect_stroke(
+                    rect(*min, *max),
+                    0.0,
+                    egui::Stroke::new(width * map.scale, color32(*color)),
+                    egui::StrokeKind::Middle,
+                );
             }
             Annotation::Highlight { min, max, color } => {
                 painter.rect_filled(rect(*min, *max), 0.0, color32(*color));
@@ -280,11 +356,27 @@ impl Editor {
             Annotation::Pixelate { min, max, .. } => {
                 // Baked into the texture once committed; only the drag outline is drawn live.
                 if preview {
-                    painter.rect_stroke(rect(*min, *max), 0.0, egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Middle);
+                    painter.rect_stroke(
+                        rect(*min, *max),
+                        0.0,
+                        egui::Stroke::new(1.5, egui::Color32::WHITE),
+                        egui::StrokeKind::Middle,
+                    );
                 }
             }
-            Annotation::Text { pos, text, color, size } => {
-                painter.text(s(*pos), egui::Align2::LEFT_TOP, text, egui::FontId::proportional(size * map.scale), color32(*color));
+            Annotation::Text {
+                pos,
+                text,
+                color,
+                size,
+            } => {
+                painter.text(
+                    s(*pos),
+                    egui::Align2::LEFT_TOP,
+                    text,
+                    egui::FontId::proportional(size * map.scale),
+                    color32(*color),
+                );
             }
         }
     }
@@ -294,7 +386,9 @@ impl Editor {
     pub fn show(&mut self, ui: &mut egui::Ui) -> Option<Event> {
         let ctx = ui.ctx().clone();
         let editing = self.text.is_some();
-        let mut event = egui::Panel::top("looma-toolbar").show(ui, |ui| self.toolbar(ui)).inner;
+        let mut event = egui::Panel::top("looma-toolbar")
+            .show(ui, |ui| self.toolbar(ui))
+            .inner;
 
         let avail = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(avail, egui::Sense::click_and_drag());
@@ -304,7 +398,12 @@ impl Editor {
         let map = fit(avail.shrink(12.0), self.size, 1.0 / ctx.pixels_per_point());
         let img_rect = map.screen_rect(self.size);
         self.sync_texture();
-        painter.image(self.texture.id(), img_rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+        painter.image(
+            self.texture.id(),
+            img_rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
 
         let clipped = painter.with_clip_rect(img_rect);
         for a in &self.annotations[pixelate_prefix(&self.annotations)..] {
@@ -312,7 +411,9 @@ impl Editor {
         }
 
         // Pointer interaction.
-        let pointer = response.interact_pointer_pos().or_else(|| ctx.input(|i| i.pointer.latest_pos()));
+        let pointer = response
+            .interact_pointer_pos()
+            .or_else(|| ctx.input(|i| i.pointer.latest_pos()));
         if self.tool != Tool::Text {
             if response.drag_started() {
                 self.drag_start = pointer.map(|p| map.to_image(p));
@@ -335,7 +436,12 @@ impl Editor {
             && img_rect.contains(p)
         {
             self.commit_text();
-            self.text = Some(PendingText { pos: map.to_image(p), value: String::new(), style: self.style, fresh: true });
+            self.text = Some(PendingText {
+                pos: map.to_image(p),
+                value: String::new(),
+                style: self.style,
+                fresh: true,
+            });
         }
 
         // Single-line text entry.
@@ -371,12 +477,21 @@ impl Editor {
             let (copy, save, pin, cancel, undo, tool) = ctx.input(|i| {
                 let cmd = i.modifiers.command;
                 (
-                    i.key_pressed(egui::Key::Enter) || (cmd && i.key_pressed(egui::Key::C)) || i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
+                    i.key_pressed(egui::Key::Enter)
+                        || (cmd && i.key_pressed(egui::Key::C))
+                        || i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
                     cmd && i.key_pressed(egui::Key::S),
                     cmd && i.key_pressed(egui::Key::P),
                     i.key_pressed(egui::Key::Escape),
                     cmd && i.key_pressed(egui::Key::Z),
-                    if cmd || i.modifiers.alt { None } else { TOOLS.iter().find(|(_, _, k)| i.key_pressed(*k)).map(|(t, _, _)| *t) },
+                    if cmd || i.modifiers.alt {
+                        None
+                    } else {
+                        TOOLS
+                            .iter()
+                            .find(|(_, _, k)| i.key_pressed(*k))
+                            .map(|(t, _, _)| *t)
+                    },
                 )
             });
             if let Some(t) = tool {
@@ -397,7 +512,13 @@ impl Editor {
                 None
             });
         }
-        painter.text(avail.center_bottom() - egui::vec2(0.0, 8.0), egui::Align2::CENTER_BOTTOM, "A R T P H tools · Cmd+Z undo · Enter/Cmd+C copy · Cmd+S save · Cmd+P pin · Esc cancel", egui::FontId::proportional(13.0), egui::Color32::from_gray(200));
+        painter.text(
+            avail.center_bottom() - egui::vec2(0.0, 8.0),
+            egui::Align2::CENTER_BOTTOM,
+            "A R T P H tools · Cmd+Z undo · Enter/Cmd+C copy · Cmd+S save · Cmd+P pin · Esc cancel",
+            egui::FontId::proportional(13.0),
+            egui::Color32::from_gray(200),
+        );
 
         if event.is_some() {
             self.commit_text();
@@ -461,39 +582,93 @@ mod tests {
     #[test]
     fn drag_builds_arrow() {
         let a = drag_annotation(Tool::Arrow, (10.0, 10.0), (60.0, 40.0), S, IMG).unwrap();
-        assert_eq!(a, Annotation::Arrow { from: (10.0, 10.0), to: (60.0, 40.0), color: PALETTE[0], width: 6.0 });
+        assert_eq!(
+            a,
+            Annotation::Arrow {
+                from: (10.0, 10.0),
+                to: (60.0, 40.0),
+                color: PALETTE[0],
+                width: 6.0
+            }
+        );
     }
 
     #[test]
     fn drag_normalizes_rect_corners() {
         let a = drag_annotation(Tool::Rect, (60.0, 40.0), (10.0, 10.0), S, IMG).unwrap();
-        assert_eq!(a, Annotation::Rect { min: (10.0, 10.0), max: (60.0, 40.0), color: PALETTE[0], width: 6.0 });
+        assert_eq!(
+            a,
+            Annotation::Rect {
+                min: (10.0, 10.0),
+                max: (60.0, 40.0),
+                color: PALETTE[0],
+                width: 6.0
+            }
+        );
     }
 
     #[test]
     fn drag_highlight_uses_translucent_color() {
-        let a = drag_annotation(Tool::Highlight, (0.0, 0.0), (50.0, 20.0), Style { color: 1, width: 0 }, IMG).unwrap();
+        let a = drag_annotation(
+            Tool::Highlight,
+            (0.0, 0.0),
+            (50.0, 20.0),
+            Style { color: 1, width: 0 },
+            IMG,
+        )
+        .unwrap();
         let [r, g, b, _] = PALETTE[1];
-        assert_eq!(a, Annotation::Highlight { min: (0.0, 0.0), max: (50.0, 20.0), color: [r, g, b, HIGHLIGHT_ALPHA] });
+        assert_eq!(
+            a,
+            Annotation::Highlight {
+                min: (0.0, 0.0),
+                max: (50.0, 20.0),
+                color: [r, g, b, HIGHLIGHT_ALPHA]
+            }
+        );
     }
 
     #[test]
     fn drag_pixelate_uses_block_size() {
         let a = drag_annotation(Tool::Pixelate, (5.0, 5.0), (80.0, 60.0), S, IMG).unwrap();
-        assert_eq!(a, Annotation::Pixelate { min: (5.0, 5.0), max: (80.0, 60.0), block: PIXELATE_BLOCK });
+        assert_eq!(
+            a,
+            Annotation::Pixelate {
+                min: (5.0, 5.0),
+                max: (80.0, 60.0),
+                block: PIXELATE_BLOCK
+            }
+        );
     }
 
     #[test]
     fn drag_is_clamped_to_image() {
         let a = drag_annotation(Tool::Rect, (-20.0, -20.0), (500.0, 500.0), S, IMG).unwrap();
-        assert_eq!(a, Annotation::Rect { min: (0.0, 0.0), max: (200.0, 100.0), color: PALETTE[0], width: 6.0 });
+        assert_eq!(
+            a,
+            Annotation::Rect {
+                min: (0.0, 0.0),
+                max: (200.0, 100.0),
+                color: PALETTE[0],
+                width: 6.0
+            }
+        );
     }
 
     #[test]
     fn tiny_drags_and_text_tool_make_nothing() {
-        assert_eq!(drag_annotation(Tool::Arrow, (10.0, 10.0), (11.0, 11.0), S, IMG), None);
-        assert_eq!(drag_annotation(Tool::Rect, (10.0, 10.0), (50.0, 11.0), S, IMG), None);
-        assert_eq!(drag_annotation(Tool::Text, (10.0, 10.0), (50.0, 50.0), S, IMG), None);
+        assert_eq!(
+            drag_annotation(Tool::Arrow, (10.0, 10.0), (11.0, 11.0), S, IMG),
+            None
+        );
+        assert_eq!(
+            drag_annotation(Tool::Rect, (10.0, 10.0), (50.0, 11.0), S, IMG),
+            None
+        );
+        assert_eq!(
+            drag_annotation(Tool::Text, (10.0, 10.0), (50.0, 50.0), S, IMG),
+            None
+        );
     }
 
     #[test]
@@ -501,14 +676,28 @@ mod tests {
         assert_eq!(text_annotation((5.0, 5.0), "   ", S, IMG), None);
         assert_eq!(
             text_annotation((5.0, 5.0), "hi", S, IMG),
-            Some(Annotation::Text { pos: (5.0, 5.0), text: "hi".into(), color: PALETTE[0], size: 28.0 })
+            Some(Annotation::Text {
+                pos: (5.0, 5.0),
+                text: "hi".into(),
+                color: PALETTE[0],
+                size: 28.0
+            })
         );
     }
 
     #[test]
     fn pixelate_prefix_covers_last_pixelate() {
-        let px = Annotation::Pixelate { min: (0.0, 0.0), max: (5.0, 5.0), block: 4 };
-        let tx = Annotation::Text { pos: (0.0, 0.0), text: "a".into(), color: PALETTE[0], size: 10.0 };
+        let px = Annotation::Pixelate {
+            min: (0.0, 0.0),
+            max: (5.0, 5.0),
+            block: 4,
+        };
+        let tx = Annotation::Text {
+            pos: (0.0, 0.0),
+            text: "a".into(),
+            color: PALETTE[0],
+            size: 10.0,
+        };
         assert_eq!(pixelate_prefix(&[]), 0);
         assert_eq!(pixelate_prefix(std::slice::from_ref(&tx)), 0);
         assert_eq!(pixelate_prefix(&[tx.clone(), px.clone(), tx.clone()]), 2);

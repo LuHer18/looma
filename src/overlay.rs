@@ -32,7 +32,16 @@ pub struct Outcome {
 
 impl Outcome {
     fn cancel() -> Self {
-        Self { action: Action::Cancel, rect: Rect { x: 0, y: 0, w: 0, h: 0 }, annotations: Vec::new() }
+        Self {
+            action: Action::Cancel,
+            rect: Rect {
+                x: 0,
+                y: 0,
+                w: 0,
+                h: 0,
+            },
+            annotations: Vec::new(),
+        }
     }
 }
 
@@ -52,7 +61,8 @@ pub fn run(shot: &MonitorShot) -> Result<Outcome, String> {
             .with_active(true),
         ..Default::default()
     };
-    let pixels = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], shot.image.as_raw());
+    let pixels =
+        egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], shot.image.as_raw());
     let result = std::rc::Rc::new(std::cell::RefCell::new(Outcome::cancel()));
     let source = shot.image.clone();
     let out = result.clone();
@@ -63,7 +73,9 @@ pub fn run(shot: &MonitorShot) -> Result<Outcome, String> {
         options,
         Box::new(move |cc| {
             platform::enter_overlay_mode();
-            let texture = cc.egui_ctx.load_texture("shot", pixels, egui::TextureOptions::LINEAR);
+            let texture = cc
+                .egui_ctx
+                .load_texture("shot", pixels, egui::TextureOptions::LINEAR);
             Ok(Box::new(Overlay {
                 texture,
                 image_size: [w, h],
@@ -103,16 +115,24 @@ impl Overlay {
     }
 
     fn pixel_rect(&self, view: egui::Rect) -> Rect {
-        let sel = self.selection.filter(|r| r.width() >= 1.0 && r.height() >= 1.0).unwrap_or(view);
+        let sel = self
+            .selection
+            .filter(|r| r.width() >= 1.0 && r.height() >= 1.0)
+            .unwrap_or(view);
         to_pixels(sel, view, self.image_size)
     }
 
     fn has_selection(&self) -> bool {
-        self.selection.is_some_and(|r| r.width() >= 1.0 && r.height() >= 1.0)
+        self.selection
+            .is_some_and(|r| r.width() >= 1.0 && r.height() >= 1.0)
     }
 
     fn plain(action: Action, rect: Rect) -> Outcome {
-        Outcome { action, rect, annotations: Vec::new() }
+        Outcome {
+            action,
+            rect,
+            annotations: Vec::new(),
+        }
     }
 }
 
@@ -120,7 +140,9 @@ impl eframe::App for Overlay {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if let Some((editor, rect)) = &mut self.editor {
-            let done = editor.show(ui).map(|ev| (ev, *rect, editor.annotations().to_vec()));
+            let done = editor
+                .show(ui)
+                .map(|ev| (ev, *rect, editor.annotations().to_vec()));
             if let Some((ev, rect, annotations)) = done {
                 let action = match ev {
                     editor::Event::Copy => Action::Copy,
@@ -128,7 +150,14 @@ impl eframe::App for Overlay {
                     editor::Event::Pin => Action::Pin,
                     editor::Event::Cancel => Action::Cancel,
                 };
-                self.finish(&ctx, Outcome { action, rect, annotations });
+                self.finish(
+                    &ctx,
+                    Outcome {
+                        action,
+                        rect,
+                        annotations,
+                    },
+                );
             }
             return;
         }
@@ -136,7 +165,12 @@ impl eframe::App for Overlay {
         let response = ui.allocate_rect(view, egui::Sense::drag());
         let painter = ui.painter();
 
-        painter.image(self.texture.id(), view, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+        painter.image(
+            self.texture.id(),
+            view,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
 
         if response.drag_started() {
             self.drag_start = response.interact_pointer_pos();
@@ -154,20 +188,39 @@ impl eframe::App for Overlay {
                 for r in outside(view, sel) {
                     painter.rect_filled(r, 0.0, dim);
                 }
-                painter.rect_stroke(sel, 0.0, egui::Stroke::new(1.5, egui::Color32::from_rgb(64, 156, 255)), egui::StrokeKind::Outside);
+                painter.rect_stroke(
+                    sel,
+                    0.0,
+                    egui::Stroke::new(1.5, egui::Color32::from_rgb(64, 156, 255)),
+                    egui::StrokeKind::Outside,
+                );
                 let px = self.pixel_rect(view);
-                painter.text(sel.left_top() - egui::vec2(0.0, 4.0), egui::Align2::LEFT_BOTTOM, format!("{} × {}", px.w, px.h), egui::FontId::monospace(12.0), egui::Color32::WHITE);
+                painter.text(
+                    sel.left_top() - egui::vec2(0.0, 4.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    format!("{} × {}", px.w, px.h),
+                    egui::FontId::monospace(12.0),
+                    egui::Color32::WHITE,
+                );
             }
             None => {
                 painter.rect_filled(view, 0.0, dim);
             }
         }
-        painter.text(view.center_bottom() - egui::vec2(0.0, 24.0), egui::Align2::CENTER_BOTTOM, "Drag to select · E edit · Enter/Cmd+C copy · Cmd+S save · Cmd+P pin · Esc cancel", egui::FontId::proportional(14.0), egui::Color32::WHITE);
+        painter.text(
+            view.center_bottom() - egui::vec2(0.0, 24.0),
+            egui::Align2::CENTER_BOTTOM,
+            "Drag to select · E edit · Enter/Cmd+C copy · Cmd+S save · Cmd+P pin · Esc cancel",
+            egui::FontId::proportional(14.0),
+            egui::Color32::WHITE,
+        );
 
         let (copy, save, pin, cancel, edit) = ctx.input(|i| {
             let cmd = i.modifiers.command;
             (
-                i.key_pressed(egui::Key::Enter) || (cmd && i.key_pressed(egui::Key::C)) || i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
+                i.key_pressed(egui::Key::Enter)
+                    || (cmd && i.key_pressed(egui::Key::C))
+                    || i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
                 cmd && i.key_pressed(egui::Key::S),
                 cmd && i.key_pressed(egui::Key::P),
                 i.key_pressed(egui::Key::Escape),
@@ -198,8 +251,14 @@ fn outside(view: egui::Rect, sel: egui::Rect) -> [egui::Rect; 4] {
     [
         egui::Rect::from_min_max(view.min, egui::pos2(view.max.x, sel.min.y)),
         egui::Rect::from_min_max(egui::pos2(view.min.x, sel.max.y), view.max),
-        egui::Rect::from_min_max(egui::pos2(view.min.x, sel.min.y), egui::pos2(sel.min.x, sel.max.y)),
-        egui::Rect::from_min_max(egui::pos2(sel.max.x, sel.min.y), egui::pos2(view.max.x, sel.max.y)),
+        egui::Rect::from_min_max(
+            egui::pos2(view.min.x, sel.min.y),
+            egui::pos2(sel.min.x, sel.max.y),
+        ),
+        egui::Rect::from_min_max(
+            egui::pos2(sel.max.x, sel.min.y),
+            egui::pos2(view.max.x, sel.max.y),
+        ),
     ]
 }
 
@@ -210,13 +269,22 @@ pub fn to_pixels(sel: egui::Rect, view: egui::Rect, image_size: [u32; 2]) -> Rec
     let px = |v: f32, origin: f32, s: f32| ((v - origin) * s).round() as i64;
     let (x0, x1) = (px(sel.min.x, view.min.x, sx), px(sel.max.x, view.min.x, sx));
     let (y0, y1) = (px(sel.min.y, view.min.y, sy), px(sel.max.y, view.min.y, sy));
-    Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+    Rect {
+        x: x0,
+        y: y0,
+        w: x1 - x0,
+        h: y1 - y0,
+    }
 }
 
 /// Crop `rect` out of `image` and burn `annotations` into it.
 pub fn render(image: &RgbaImage, rect: Rect, annotations: &[Annotation]) -> Option<RgbaImage> {
     let cropped = capture::crop(image, rect)?;
-    Some(if annotations.is_empty() { cropped } else { annotate::flatten(&cropped, annotations) })
+    Some(if annotations.is_empty() {
+        cropped
+    } else {
+        annotate::flatten(&cropped, annotations)
+    })
 }
 
 /// Run `outcome` on `image`: crop, annotate, then copy to the clipboard or save as PNG.
@@ -228,7 +296,7 @@ pub fn apply(outcome: Outcome, image: &RgbaImage) -> Result<String, String> {
     }
     let img = render(image, outcome.rect, &outcome.annotations).ok_or("empty selection")?;
     if action == Action::Pin {
-        spawn_pin(&img)?;
+        crate::clip::spawn_with_png(&["pin", "-"], &crate::pin::encode_png(&img)?, "pin")?;
         return Ok(format!("pinned {}x{}", img.width(), img.height()));
     }
     if action == Action::Save {
@@ -241,41 +309,17 @@ pub fn apply(outcome: Outcome, image: &RgbaImage) -> Result<String, String> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
         }
-        img.save(&path).map_err(|e| format!("saving {}: {e}", path.display()))?;
+        img.save(&path)
+            .map_err(|e| format!("saving {}: {e}", path.display()))?;
         Ok(format!("saved {}", path.display()))
     } else {
-        copy_to_clipboard(&img)?;
-        Ok(format!("copied {}x{} to clipboard", img.width(), img.height()))
+        crate::clip::copy(&img)?;
+        Ok(format!(
+            "copied {}x{} to clipboard",
+            img.width(),
+            img.height()
+        ))
     }
-}
-
-/// Start a detached `looma pin -` process and hand it the PNG over stdin, so
-/// only the small pin window stays alive after this process exits.
-fn spawn_pin(img: &RgbaImage) -> Result<(), String> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    let png = crate::pin::encode_png(img)?;
-    let exe = std::env::current_exe().map_err(|e| format!("pin: locating looma: {e}"))?;
-    let mut child = Command::new(exe)
-        .args(["pin", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("pin: starting window: {e}"))?;
-    let mut stdin = child.stdin.take().ok_or("pin: no stdin")?;
-    stdin.write_all(&png).map_err(|e| format!("pin: sending image: {e}"))?;
-    Ok(())
-}
-
-fn copy_to_clipboard(img: &RgbaImage) -> Result<(), String> {
-    let mut cb = arboard::Clipboard::new().map_err(|e| format!("clipboard: {e}"))?;
-    let data = arboard::ImageData {
-        width: img.width() as usize,
-        height: img.height() as usize,
-        bytes: std::borrow::Cow::Borrowed(img.as_raw()),
-    };
-    cb.set_image(data).map_err(|e| format!("clipboard: {e}"))
 }
 
 /// Seconds east of UTC for the local time zone at `unix_secs` (0 if unknown).
@@ -288,7 +332,11 @@ fn local_utc_offset(unix_secs: u64) -> i64 {
     // SAFETY: `localtime_r` only writes into the zeroed `tm` we own and reads `t`.
     unsafe {
         let mut tm: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&t, &mut tm).is_null() { 0 } else { widen(tm.tm_gmtoff) }
+        if libc::localtime_r(&t, &mut tm).is_null() {
+            0
+        } else {
+            widen(tm.tm_gmtoff)
+        }
     }
 }
 
@@ -338,54 +386,122 @@ mod tests {
     fn to_pixels_scales_hidpi() {
         let view = r(0.0, 0.0, 100.0, 50.0);
         let got = to_pixels(r(10.0, 5.0, 30.0, 25.0), view, [200, 100]);
-        assert_eq!(got, Rect { x: 20, y: 10, w: 40, h: 40 });
+        assert_eq!(
+            got,
+            Rect {
+                x: 20,
+                y: 10,
+                w: 40,
+                h: 40
+            }
+        );
     }
 
     #[test]
     fn to_pixels_full_view_is_full_image() {
         let view = r(0.0, 0.0, 100.0, 50.0);
-        assert_eq!(to_pixels(view, view, [200, 100]), Rect { x: 0, y: 0, w: 200, h: 100 });
+        assert_eq!(
+            to_pixels(view, view, [200, 100]),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 200,
+                h: 100
+            }
+        );
     }
 
     #[test]
     fn to_pixels_respects_view_offset() {
         let view = r(10.0, 10.0, 110.0, 60.0);
         let got = to_pixels(r(20.0, 20.0, 30.0, 30.0), view, [100, 50]);
-        assert_eq!(got, Rect { x: 10, y: 10, w: 10, h: 10 });
+        assert_eq!(
+            got,
+            Rect {
+                x: 10,
+                y: 10,
+                w: 10,
+                h: 10
+            }
+        );
     }
 
     #[test]
     fn save_path_uses_utc_timestamp() {
         let home = Path::new("/home/u");
-        assert_eq!(save_path(home, 0, 0), PathBuf::from("/home/u/Pictures/looma/looma-1970-01-01_00-00-00.png"));
-        assert_eq!(save_path(home, 1_764_684_425, 0), PathBuf::from("/home/u/Pictures/looma/looma-2025-12-02_14-07-05.png"));
-        assert_eq!(save_path(home, 951_782_400, 0), PathBuf::from("/home/u/Pictures/looma/looma-2000-02-29_00-00-00.png"));
+        assert_eq!(
+            save_path(home, 0, 0),
+            PathBuf::from("/home/u/Pictures/looma/looma-1970-01-01_00-00-00.png")
+        );
+        assert_eq!(
+            save_path(home, 1_764_684_425, 0),
+            PathBuf::from("/home/u/Pictures/looma/looma-2025-12-02_14-07-05.png")
+        );
+        assert_eq!(
+            save_path(home, 951_782_400, 0),
+            PathBuf::from("/home/u/Pictures/looma/looma-2000-02-29_00-00-00.png")
+        );
     }
 
     #[test]
     fn save_path_applies_utc_offset_across_midnight() {
         let home = Path::new("/home/u");
         // UTC+5:30 rolls forward within the day.
-        assert_eq!(save_path(home, 0, 19_800), PathBuf::from("/home/u/Pictures/looma/looma-1970-01-01_05-30-00.png"));
+        assert_eq!(
+            save_path(home, 0, 19_800),
+            PathBuf::from("/home/u/Pictures/looma/looma-1970-01-01_05-30-00.png")
+        );
         // UTC-5 at the epoch is the previous day/year.
-        assert_eq!(save_path(home, 0, -18_000), PathBuf::from("/home/u/Pictures/looma/looma-1969-12-31_19-00-00.png"));
+        assert_eq!(
+            save_path(home, 0, -18_000),
+            PathBuf::from("/home/u/Pictures/looma/looma-1969-12-31_19-00-00.png")
+        );
         // UTC+10 at 2025-12-02 14:07:05Z crosses into the next day.
-        assert_eq!(save_path(home, 1_764_684_425, 36_000), PathBuf::from("/home/u/Pictures/looma/looma-2025-12-03_00-07-05.png"));
+        assert_eq!(
+            save_path(home, 1_764_684_425, 36_000),
+            PathBuf::from("/home/u/Pictures/looma/looma-2025-12-03_00-07-05.png")
+        );
     }
 
     #[test]
     fn render_without_annotations_is_plain_crop() {
         let img = RgbaImage::from_pixel(10, 10, image::Rgba([1, 2, 3, 255]));
-        let rect = Rect { x: 2, y: 2, w: 4, h: 3 };
+        let rect = Rect {
+            x: 2,
+            y: 2,
+            w: 4,
+            h: 3,
+        };
         assert_eq!(render(&img, rect, &[]), capture::crop(&img, rect));
-        assert_eq!(render(&img, Rect { x: 0, y: 0, w: 0, h: 0 }, &[]), None);
+        assert_eq!(
+            render(
+                &img,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 0,
+                    h: 0
+                },
+                &[]
+            ),
+            None
+        );
     }
 
     #[test]
     fn render_burns_annotations_into_the_crop() {
         let img = RgbaImage::from_pixel(10, 10, image::Rgba([0, 0, 0, 255]));
-        let rect = Rect { x: 2, y: 2, w: 4, h: 4 };
-        let hl = Annotation::Highlight { min: (0.0, 0.0), max: (2.0, 2.0), color: [255, 255, 255, 255] };
+        let rect = Rect {
+            x: 2,
+            y: 2,
+            w: 4,
+            h: 4,
+        };
+        let hl = Annotation::Highlight {
+            min: (0.0, 0.0),
+            max: (2.0, 2.0),
+            color: [255, 255, 255, 255],
+        };
         let out = render(&img, rect, &[hl]).unwrap();
         assert_eq!(out.dimensions(), (4, 4));
         assert_eq!(out.get_pixel(0, 0).0, [255, 255, 255, 255]);

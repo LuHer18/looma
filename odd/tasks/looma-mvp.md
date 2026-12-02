@@ -18,7 +18,7 @@ Architecture: tiny resident daemon (tray + global hotkey, no GPU) spawns a short
 - T3 [S4] Capture overlay (egui): frozen screenshot, region/full selection, copy to clipboard, save PNG — inline — commit: 54e0efa (done; verified on macOS by user)
 - T4 [S5] Annotation editor: arrow, rect, text, blur/pixelate, highlighter; flatten to PNG — inline + workers — commit: 98f8bf0 (done; verified on macOS by user)
 - T5 [S6] Pin window: always-on-top borderless image window — worker + inline — commit: 6ac7b63 (done; verified on macOS by user)
-- T6 [S7,S3] Daemon: tray (macOS tray-icon, Linux ksni/SNI) + global hotkey (global-hotkey on macOS/X11, GlobalShortcuts portal on Wayland, fallback: DE shortcut running `looma capture`); spawns child process — inline — commit: pending
+- T6 [S7,S3] Daemon: tray (macOS tray-icon, Linux ksni/SNI) + global hotkey (global-hotkey on macOS/X11, GlobalShortcuts portal on Wayland, fallback: DE shortcut running `looma capture`); spawns child process — inline — commit: T6a 8ab5fb3 (done; verify PASS headless, manual tray/hotkey test pending on macOS); T6b: see L17 (done; Linux runtime unverified)
 - T7 [S3] Measure idle/active RSS & CPU, README with install/permissions notes — inline — commit: pending
 
 ## Log
@@ -34,3 +34,8 @@ Architecture: tiny resident daemon (tray + global hotkey, no GPU) spawns a short
 - L10: Slice 2 = 72f0ab8..1d38a81 (T4, ~965 authored lines, one feature unit: engine + UI + tests).
 - L11: PR #2 (T4) merged into main by user request ("realiza el PR y mergealo"), merge commit 025d1ab. RDD assess: medium, reviewDue false.
 - L12: T5 verified by user on macOS (Cmd+P pins selection; "pinned 614x469"). Cmd+P without a selection now does nothing (whole-screen pin just covered the screen). Pin process idle: 0% CPU, ~100 MB RSS (egui/GL baseline on macOS) - revisit in T7.
+- L13: PR #3 (T5) merged into main by user request, merge commit 32c5642. RDD assess: medium, reviewDue false.
+- L14 (T6 plan): split into T6a (daemon core: winit event loop without windows, macOS tray via tray-icon as Accessory app, global hotkey via global-hotkey crate Cmd+Shift+2 / Ctrl+Shift+2 for macOS+X11, spawns one `looma capture` child at a time) and T6b (Linux: ksni tray, Wayland GlobalShortcuts portal or DE-shortcut fallback, daemon-owned clipboard). Dev host is macOS only.
+- L15: T6a committed 8ab5fb3 after user "Adelante continua". gentle-ai-verify: S3 PASS, S7 PASS headless (idle 0% CPU, ~74 MB RSS); tray rendering/hotkey delivery need manual check. Linux std target installed for `cargo check --target x86_64-unknown-linux-gnu`.
+- L16 (decision, replaces L4): Linux clipboard is held by a detached `looma clip` helper (arboard SetExtLinux::wait) that exits when another app takes the clipboard — same pattern as `pin -`; works with or without the daemon, no IPC.
+- L17: T6b: Linux tray via ksni (SNI over D-Bus, pure-Rust zbus; Capture/Quit menu, click = capture); Wayland skips the global hotkey (WAYLAND_DISPLAY set) and tells the user to bind `looma capture` as a DE shortcut (GlobalShortcuts portal deferred); `looma clip` helper per L16; pin spawn reuses clip::spawn_with_png; repo run through rustfmt. macOS: 48 tests pass, clippy clean. `cargo check --target x86_64-unknown-linux-gnu` is blocked on macOS by libspa-sys (xcap's pipewire dep needs Linux headers) — Linux build + runtime must be verified on a Linux machine.

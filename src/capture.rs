@@ -67,7 +67,11 @@ pub fn crop(img: &RgbaImage, rect: Rect) -> Option<RgbaImage> {
 
 /// Normalize a (start, size) span and clamp it to `0..=limit`.
 fn ordered(start: i64, size: i64, limit: u32) -> (i64, i64) {
-    let (a, b) = if size < 0 { (start + size, start) } else { (start, start + size) };
+    let (a, b) = if size < 0 {
+        (start + size, start)
+    } else {
+        (start, start + size)
+    };
     let limit = i64::from(limit);
     (a.clamp(0, limit), b.clamp(0, limit))
 }
@@ -84,7 +88,16 @@ mod tests {
     #[test]
     fn crop_inside_bounds_keeps_pixels() {
         let img = sample(10, 10);
-        let out = crop(&img, Rect { x: 2, y: 3, w: 4, h: 5 }).unwrap();
+        let out = crop(
+            &img,
+            Rect {
+                x: 2,
+                y: 3,
+                w: 4,
+                h: 5,
+            },
+        )
+        .unwrap();
         assert_eq!(out.dimensions(), (4, 5));
         assert_eq!(out.get_pixel(0, 0), &Rgba([2, 3, 0, 255]));
         assert_eq!(out.get_pixel(3, 4), &Rgba([5, 7, 0, 255]));
@@ -93,7 +106,16 @@ mod tests {
     #[test]
     fn crop_normalizes_negative_size() {
         let img = sample(10, 10);
-        let out = crop(&img, Rect { x: 6, y: 8, w: -4, h: -5 }).unwrap();
+        let out = crop(
+            &img,
+            Rect {
+                x: 6,
+                y: 8,
+                w: -4,
+                h: -5,
+            },
+        )
+        .unwrap();
         assert_eq!(out.dimensions(), (4, 5));
         assert_eq!(out.get_pixel(0, 0), &Rgba([2, 3, 0, 255]));
     }
@@ -101,7 +123,16 @@ mod tests {
     #[test]
     fn crop_clamps_to_bounds() {
         let img = sample(10, 10);
-        let out = crop(&img, Rect { x: -3, y: 7, w: 6, h: 10 }).unwrap();
+        let out = crop(
+            &img,
+            Rect {
+                x: -3,
+                y: 7,
+                w: 6,
+                h: 10,
+            },
+        )
+        .unwrap();
         assert_eq!(out.dimensions(), (3, 3));
         assert_eq!(out.get_pixel(0, 0), &Rgba([0, 7, 0, 255]));
     }
@@ -109,7 +140,29 @@ mod tests {
     #[test]
     fn crop_empty_or_outside_is_none() {
         let img = sample(10, 10);
-        assert!(crop(&img, Rect { x: 2, y: 2, w: 0, h: 5 }).is_none());
-        assert!(crop(&img, Rect { x: 20, y: 0, w: 5, h: 5 }).is_none());
+        assert!(
+            crop(
+                &img,
+                Rect {
+                    x: 2,
+                    y: 2,
+                    w: 0,
+                    h: 5
+                }
+            )
+            .is_none()
+        );
+        assert!(
+            crop(
+                &img,
+                Rect {
+                    x: 20,
+                    y: 0,
+                    w: 5,
+                    h: 5
+                }
+            )
+            .is_none()
+        );
     }
 }

@@ -17,6 +17,7 @@ use crate::platform;
 pub enum Action {
     Copy,
     Save,
+    Pin,
     Cancel,
 }
 
@@ -124,6 +125,7 @@ impl eframe::App for Overlay {
                 let action = match ev {
                     editor::Event::Copy => Action::Copy,
                     editor::Event::Save => Action::Save,
+                    editor::Event::Pin => Action::Pin,
                     editor::Event::Cancel => Action::Cancel,
                 };
                 self.finish(&ctx, Outcome { action, rect, annotations });
@@ -160,13 +162,14 @@ impl eframe::App for Overlay {
                 painter.rect_filled(view, 0.0, dim);
             }
         }
-        painter.text(view.center_bottom() - egui::vec2(0.0, 24.0), egui::Align2::CENTER_BOTTOM, "Drag to select · E edit · Enter/Cmd+C copy · Cmd+S save · Esc cancel", egui::FontId::proportional(14.0), egui::Color32::WHITE);
+        painter.text(view.center_bottom() - egui::vec2(0.0, 24.0), egui::Align2::CENTER_BOTTOM, "Drag to select · E edit · Enter/Cmd+C copy · Cmd+S save · Cmd+P pin · Esc cancel", egui::FontId::proportional(14.0), egui::Color32::WHITE);
 
-        let (copy, save, cancel, edit) = ctx.input(|i| {
+        let (copy, save, pin, cancel, edit) = ctx.input(|i| {
             let cmd = i.modifiers.command;
             (
                 i.key_pressed(egui::Key::Enter) || (cmd && i.key_pressed(egui::Key::C)) || i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
                 cmd && i.key_pressed(egui::Key::S),
+                cmd && i.key_pressed(egui::Key::P),
                 i.key_pressed(egui::Key::Escape),
                 !cmd && i.key_pressed(egui::Key::E),
             )
@@ -175,6 +178,9 @@ impl eframe::App for Overlay {
             self.finish(&ctx, Outcome::cancel());
         } else if save {
             self.finish(&ctx, Self::plain(Action::Save, self.pixel_rect(view)));
+        } else if pin && self.has_selection() {
+            // Pinning the whole screen would just cover it; require a region.
+            self.finish(&ctx, Self::plain(Action::Pin, self.pixel_rect(view)));
         } else if copy {
             self.finish(&ctx, Self::plain(Action::Copy, self.pixel_rect(view)));
         } else if edit && self.has_selection() {
@@ -216,13 +222,16 @@ pub fn render(image: &RgbaImage, rect: Rect, annotations: &[Annotation]) -> Opti
 /// Run `outcome` on `image`: crop, annotate, then copy to the clipboard or save as PNG.
 /// Returns a human-readable status line.
 pub fn apply(outcome: Outcome, image: &RgbaImage) -> Result<String, String> {
-    let save = match outcome.action {
-        Action::Cancel => return Ok("cancelled".into()),
-        Action::Copy => false,
-        Action::Save => true,
-    };
+    let action = outcome.action;
+    if action == Action::Cancel {
+        return Ok("cancelled".into());
+    }
     let img = render(image, outcome.rect, &outcome.annotations).ok_or("empty selection")?;
-    if save {
+    if action == Action::Pin {
+        spawn_pin(&img)?;
+        return Ok(format!("pinned {}x{}", img.width(), img.height()));
+    }
+    if action == Action::Save {
         let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
         let secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -238,6 +247,25 @@ pub fn apply(outcome: Outcome, image: &RgbaImage) -> Result<String, String> {
         copy_to_clipboard(&img)?;
         Ok(format!("copied {}x{} to clipboard", img.width(), img.height()))
     }
+}
+
+/// Start a detached `looma pin -` process and hand it the PNG over stdin, so
+/// only the small pin window stays alive after this process exits.
+fn spawn_pin(img: &RgbaImage) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let png = crate::pin::encode_png(img)?;
+    let exe = std::env::current_exe().map_err(|e| format!("pin: locating looma: {e}"))?;
+    let mut child = Command::new(exe)
+        .args(["pin", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("pin: starting window: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("pin: no stdin")?;
+    stdin.write_all(&png).map_err(|e| format!("pin: sending image: {e}"))?;
+    Ok(())
 }
 
 fn copy_to_clipboard(img: &RgbaImage) -> Result<(), String> {

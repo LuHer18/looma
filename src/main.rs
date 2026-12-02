@@ -9,6 +9,7 @@ mod annotate;
 mod capture;
 mod editor;
 mod overlay;
+mod pin;
 mod platform;
 
 use std::path::{Path, PathBuf};
@@ -23,6 +24,7 @@ Usage:
   looma capture --save <file.png>
                         Capture the primary monitor straight to a PNG file
   looma pin <file.png>  Pin an image in an always-on-top window
+  looma pin -           Same, reading the PNG from stdin
   looma help            Show this help
 ";
 
@@ -30,7 +32,7 @@ Usage:
 enum Command {
     Daemon,
     Capture { save: Option<PathBuf> },
-    Pin(PathBuf),
+    Pin(pin::Source),
     Help,
 }
 
@@ -49,7 +51,7 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String
         },
         Some("pin") => it
             .next()
-            .map(|p| Command::Pin(PathBuf::from(p)))
+            .map(|p| Command::Pin(if p == "-" { pin::Source::Stdin } else { pin::Source::File(PathBuf::from(p)) }))
             .ok_or_else(|| "pin: missing <file.png>".to_string()),
         Some(other) => Err(format!("unknown command: {other}")),
     }
@@ -70,7 +72,8 @@ fn main() -> ExitCode {
         }
         Command::Capture { save: Some(path) } => report(save_full_screen(&path)),
         Command::Capture { save: None } => report(capture_interactive()),
-        Command::Daemon | Command::Pin(_) => report(Err("not implemented yet".into())),
+        Command::Pin(source) => report(pin::load(&source).and_then(pin::run).map(|()| "pin closed".into())),
+        Command::Daemon => report(Err("not implemented yet".into())),
     }
 }
 
@@ -119,7 +122,8 @@ mod tests {
             parse(&["capture", "--save", "s.png"]),
             Ok(Command::Capture { save: Some("s.png".into()) })
         );
-        assert_eq!(parse(&["pin", "a.png"]), Ok(Command::Pin("a.png".into())));
+        assert_eq!(parse(&["pin", "a.png"]), Ok(Command::Pin(pin::Source::File("a.png".into()))));
+        assert_eq!(parse(&["pin", "-"]), Ok(Command::Pin(pin::Source::Stdin)));
     }
 
     #[test]

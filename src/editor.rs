@@ -137,6 +137,7 @@ pub fn arrow_geometry(from: Point, to: Point, width: f32) -> Option<(Point, [Poi
 pub enum Event {
     Copy,
     Save,
+    Pin,
     Cancel,
 }
 
@@ -247,6 +248,9 @@ impl Editor {
             }
             if ui.button("Save").clicked() {
                 event = Some(Event::Save);
+            }
+            if ui.button("Pin").clicked() {
+                event = Some(Event::Pin);
             }
             if ui.button("Cancel").clicked() {
                 event = Some(Event::Cancel);
@@ -364,11 +368,12 @@ impl Editor {
 
         // Keyboard shortcuts never fire while a text box was active this frame.
         if !editing {
-            let (copy, save, cancel, undo, tool) = ctx.input(|i| {
+            let (copy, save, pin, cancel, undo, tool) = ctx.input(|i| {
                 let cmd = i.modifiers.command;
                 (
                     i.key_pressed(egui::Key::Enter) || (cmd && i.key_pressed(egui::Key::C)) || i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
                     cmd && i.key_pressed(egui::Key::S),
+                    cmd && i.key_pressed(egui::Key::P),
                     i.key_pressed(egui::Key::Escape),
                     cmd && i.key_pressed(egui::Key::Z),
                     if cmd || i.modifiers.alt { None } else { TOOLS.iter().find(|(_, _, k)| i.key_pressed(*k)).map(|(t, _, _)| *t) },
@@ -384,13 +389,15 @@ impl Editor {
                 Some(Event::Cancel)
             } else if save {
                 Some(Event::Save)
+            } else if pin {
+                Some(Event::Pin)
             } else if copy {
                 Some(Event::Copy)
             } else {
                 None
             });
         }
-        painter.text(avail.center_bottom() - egui::vec2(0.0, 8.0), egui::Align2::CENTER_BOTTOM, "A R T P H tools · Cmd+Z undo · Enter/Cmd+C copy · Cmd+S save · Esc cancel", egui::FontId::proportional(13.0), egui::Color32::from_gray(200));
+        painter.text(avail.center_bottom() - egui::vec2(0.0, 8.0), egui::Align2::CENTER_BOTTOM, "A R T P H tools · Cmd+Z undo · Enter/Cmd+C copy · Cmd+S save · Cmd+P pin · Esc cancel", egui::FontId::proportional(13.0), egui::Color32::from_gray(200));
 
         if event.is_some() {
             self.commit_text();

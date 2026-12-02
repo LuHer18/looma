@@ -1,5 +1,5 @@
 //! Pin window: a borderless, always-on-top window showing one image at 1:1
-//! physical pixels. Drag anywhere to move it; Esc or double-click closes it.
+//! physical pixels (scaled down to fit when it is nearly as big as the screen). Drag anywhere to move it; Esc or double-click closes it.
 
 use std::io::{Cursor, Read};
 use std::path::PathBuf;
@@ -45,14 +45,28 @@ pub fn encode_png(img: &RgbaImage) -> Result<Vec<u8>, String> {
     Ok(out.into_inner())
 }
 
-/// Window inner size in points that shows `px` image pixels 1:1 at `pixels_per_point`.
-pub fn inner_size(px: [u32; 2], pixels_per_point: f32) -> egui::Vec2 {
+/// Largest share of the monitor a pin window may cover. A window as big as
+/// the screen gets clamped by the OS and egui then repaints it nonstop.
+const MAX_SCREEN_SHARE: f32 = 0.9;
+
+/// Window inner size in points that shows `px` image pixels 1:1 at
+/// `pixels_per_point`, scaled down (keeping the aspect ratio) to fit in
+/// `MAX_SCREEN_SHARE` of `monitor` (points) when that is known.
+pub fn inner_size(px: [u32; 2], pixels_per_point: f32, monitor: Option<egui::Vec2>) -> egui::Vec2 {
     let ppp = if pixels_per_point.is_finite() && pixels_per_point > 0.0 {
         pixels_per_point
     } else {
         1.0
     };
-    egui::vec2(px[0] as f32 / ppp, px[1] as f32 / ppp)
+    let size = egui::vec2(px[0] as f32 / ppp, px[1] as f32 / ppp);
+    let Some(limit) = monitor.map(|m| m * MAX_SCREEN_SHARE) else {
+        return size;
+    };
+    if limit.x <= 0.0 || limit.y <= 0.0 {
+        return size;
+    }
+    let fit = (limit.x / size.x).min(limit.y / size.y);
+    if fit < 1.0 { size * fit } else { size }
 }
 
 /// Show `img` pinned on screen; blocks until the window is closed.
@@ -64,7 +78,7 @@ pub fn run(img: RgbaImage) -> Result<(), String> {
             .with_decorations(false)
             .with_always_on_top()
             .with_taskbar(false)
-            .with_inner_size(inner_size(px, 1.0)),
+            .with_inner_size(inner_size(px, 1.0, None)),
         ..Default::default()
     };
     let pixels =
@@ -90,18 +104,23 @@ pub fn run(img: RgbaImage) -> Result<(), String> {
 struct Pin {
     texture: egui::TextureHandle,
     px: [u32; 2],
-    /// The `pixels_per_point` the window was last sized for.
-    sized_for: Option<f32>,
+    /// The `pixels_per_point` and monitor size the window was last sized for.
+    sized_for: Option<(f32, Option<egui::Vec2>)>,
 }
 
 impl eframe::App for Pin {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         // The scale is only known once a frame runs (and can change between monitors).
-        let ppp = ctx.pixels_per_point();
-        if self.sized_for != Some(ppp) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(inner_size(self.px, ppp)));
-            self.sized_for = Some(ppp);
+        let fit = (
+            ctx.pixels_per_point(),
+            ctx.input(|i| i.viewport().monitor_size),
+        );
+        if self.sized_for != Some(fit) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(inner_size(
+                self.px, fit.0, fit.1,
+            )));
+            self.sized_for = Some(fit);
         }
         let view = ui.max_rect();
         let response = ui.allocate_rect(view, egui::Sense::click_and_drag());
@@ -127,21 +146,49 @@ mod tests {
     #[test]
     fn inner_size_is_one_to_one_physical_pixels() {
         assert_eq!(
-            inner_size([200, 100], 1.0),
+            inner_size([200, 100], 1.0, None),
             eframe::egui::vec2(200.0, 100.0)
         );
-        assert_eq!(inner_size([200, 100], 2.0), eframe::egui::vec2(100.0, 50.0));
         assert_eq!(
-            inner_size([300, 150], 1.5),
+            inner_size([200, 100], 2.0, None),
+            eframe::egui::vec2(100.0, 50.0)
+        );
+        assert_eq!(
+            inner_size([300, 150], 1.5, None),
             eframe::egui::vec2(200.0, 100.0)
         );
     }
 
     #[test]
+    fn inner_size_fits_large_images_on_the_monitor() {
+        let screen = Some(eframe::egui::vec2(1470.0, 956.0));
+        // A full Retina screenshot shrinks to 90% of the screen height.
+        let s = inner_size([2940, 1912], 2.0, screen);
+        assert!((s.y - 956.0 * 0.9).abs() < 0.01, "{s:?}");
+        assert!(
+            (s.x / s.y - 2940.0 / 1912.0).abs() < 0.001,
+            "keeps aspect ratio"
+        );
+        // Small images stay 1:1; an unknown or empty monitor changes nothing.
+        assert_eq!(
+            inner_size([600, 400], 2.0, screen),
+            eframe::egui::vec2(300.0, 200.0)
+        );
+        let zero = Some(eframe::egui::Vec2::ZERO);
+        assert_eq!(
+            inner_size([600, 400], 1.0, zero),
+            eframe::egui::vec2(600.0, 400.0)
+        );
+    }
+
+    #[test]
     fn inner_size_ignores_invalid_scale() {
-        assert_eq!(inner_size([8, 4], 0.0), eframe::egui::vec2(8.0, 4.0));
-        assert_eq!(inner_size([8, 4], f32::NAN), eframe::egui::vec2(8.0, 4.0));
-        assert_eq!(inner_size([8, 4], -2.0), eframe::egui::vec2(8.0, 4.0));
+        assert_eq!(inner_size([8, 4], 0.0, None), eframe::egui::vec2(8.0, 4.0));
+        assert_eq!(
+            inner_size([8, 4], f32::NAN, None),
+            eframe::egui::vec2(8.0, 4.0)
+        );
+        assert_eq!(inner_size([8, 4], -2.0, None), eframe::egui::vec2(8.0, 4.0));
     }
 
     #[test]

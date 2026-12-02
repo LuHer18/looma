@@ -5,7 +5,9 @@
 //! - `looma capture` : short-lived egui process (overlay + editor), exits when done.
 //! - `looma pin <png>`: short-lived always-on-top window showing an image.
 
+mod annotate;
 mod capture;
+mod editor;
 mod overlay;
 mod platform;
 

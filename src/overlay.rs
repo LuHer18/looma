@@ -7,19 +7,36 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use image::RgbaImage;
 
+use crate::annotate::{self, Annotation};
 use crate::capture::{self, MonitorShot, Rect};
+use crate::editor::{self, Editor};
 use crate::platform;
 
 /// What the user asked for when leaving the overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
-    Copy(Rect),
-    Save(Rect),
+    Copy,
+    Save,
     Cancel,
 }
 
+/// The decision plus the region and annotations (image pixels of the cropped
+/// region) it applies to. `annotations` is empty without editor mode.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outcome {
+    pub action: Action,
+    pub rect: Rect,
+    pub annotations: Vec<Annotation>,
+}
+
+impl Outcome {
+    fn cancel() -> Self {
+        Self { action: Action::Cancel, rect: Rect { x: 0, y: 0, w: 0, h: 0 }, annotations: Vec::new() }
+    }
+}
+
 /// Show the overlay for `shot` and block until the user decides.
-pub fn run(shot: &MonitorShot) -> Result<Action, String> {
+pub fn run(shot: &MonitorShot) -> Result<Outcome, String> {
     let (w, h) = shot.image.dimensions();
     let scale = if shot.scale > 0.0 { shot.scale } else { 1.0 };
     let logical = egui::vec2(w as f32 / scale, h as f32 / scale);
@@ -35,7 +52,8 @@ pub fn run(shot: &MonitorShot) -> Result<Action, String> {
         ..Default::default()
     };
     let pixels = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], shot.image.as_raw());
-    let result = std::rc::Rc::new(std::cell::Cell::new(Action::Cancel));
+    let result = std::rc::Rc::new(std::cell::RefCell::new(Outcome::cancel()));
+    let source = shot.image.clone();
     let out = result.clone();
     let focus = std::rc::Rc::new(platform::remember_focus());
     let focus_app = focus.clone();
@@ -48,29 +66,35 @@ pub fn run(shot: &MonitorShot) -> Result<Action, String> {
             Ok(Box::new(Overlay {
                 texture,
                 image_size: [w, h],
+                source,
                 drag_start: None,
                 selection: None,
+                editor: None,
                 result: out,
                 focus: focus_app,
             }))
         }),
     )
     .map_err(|e| format!("overlay: {e}"))?;
-    Ok(result.get())
+    Ok(result.replace(Outcome::cancel()))
 }
 
 struct Overlay {
     texture: egui::TextureHandle,
     image_size: [u32; 2],
+    /// Full screenshot, used to crop the region when entering editor mode.
+    source: RgbaImage,
     drag_start: Option<egui::Pos2>,
     selection: Option<egui::Rect>,
-    result: std::rc::Rc<std::cell::Cell<Action>>,
+    /// Editor mode: the editor and the region (image pixels) it was cropped from.
+    editor: Option<(Editor, Rect)>,
+    result: std::rc::Rc<std::cell::RefCell<Outcome>>,
     focus: std::rc::Rc<platform::FocusGuard>,
 }
 
 impl Overlay {
-    fn finish(&self, ctx: &egui::Context, action: Action) {
-        self.result.set(action);
+    fn finish(&self, ctx: &egui::Context, outcome: Outcome) {
+        *self.result.borrow_mut() = outcome;
         // Hand focus back while we are still the active app (macOS only
         // honors yielding activation from the active app).
         self.focus.restore();
@@ -81,11 +105,31 @@ impl Overlay {
         let sel = self.selection.filter(|r| r.width() >= 1.0 && r.height() >= 1.0).unwrap_or(view);
         to_pixels(sel, view, self.image_size)
     }
+
+    fn has_selection(&self) -> bool {
+        self.selection.is_some_and(|r| r.width() >= 1.0 && r.height() >= 1.0)
+    }
+
+    fn plain(action: Action, rect: Rect) -> Outcome {
+        Outcome { action, rect, annotations: Vec::new() }
+    }
 }
 
 impl eframe::App for Overlay {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if let Some((editor, rect)) = &mut self.editor {
+            let done = editor.show(ui).map(|ev| (ev, *rect, editor.annotations().to_vec()));
+            if let Some((ev, rect, annotations)) = done {
+                let action = match ev {
+                    editor::Event::Copy => Action::Copy,
+                    editor::Event::Save => Action::Save,
+                    editor::Event::Cancel => Action::Cancel,
+                };
+                self.finish(&ctx, Outcome { action, rect, annotations });
+            }
+            return;
+        }
         let view = ui.max_rect();
         let response = ui.allocate_rect(view, egui::Sense::drag());
         let painter = ui.painter();
@@ -116,22 +160,28 @@ impl eframe::App for Overlay {
                 painter.rect_filled(view, 0.0, dim);
             }
         }
-        painter.text(view.center_bottom() - egui::vec2(0.0, 24.0), egui::Align2::CENTER_BOTTOM, "Drag to select · Enter/Cmd+C copy · Cmd+S save · Esc cancel", egui::FontId::proportional(14.0), egui::Color32::WHITE);
+        painter.text(view.center_bottom() - egui::vec2(0.0, 24.0), egui::Align2::CENTER_BOTTOM, "Drag to select · E edit · Enter/Cmd+C copy · Cmd+S save · Esc cancel", egui::FontId::proportional(14.0), egui::Color32::WHITE);
 
-        let (copy, save, cancel) = ctx.input(|i| {
+        let (copy, save, cancel, edit) = ctx.input(|i| {
             let cmd = i.modifiers.command;
             (
                 i.key_pressed(egui::Key::Enter) || (cmd && i.key_pressed(egui::Key::C)) || i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
                 cmd && i.key_pressed(egui::Key::S),
                 i.key_pressed(egui::Key::Escape),
+                !cmd && i.key_pressed(egui::Key::E),
             )
         });
         if cancel {
-            self.finish(&ctx, Action::Cancel);
+            self.finish(&ctx, Outcome::cancel());
         } else if save {
-            self.finish(&ctx, Action::Save(self.pixel_rect(view)));
+            self.finish(&ctx, Self::plain(Action::Save, self.pixel_rect(view)));
         } else if copy {
-            self.finish(&ctx, Action::Copy(self.pixel_rect(view)));
+            self.finish(&ctx, Self::plain(Action::Copy, self.pixel_rect(view)));
+        } else if edit && self.has_selection() {
+            let rect = self.pixel_rect(view);
+            if let Some(crop) = capture::crop(&self.source, rect) {
+                self.editor = Some((Editor::new(&ctx, crop), rect));
+            }
         }
     }
 }
@@ -157,22 +207,28 @@ pub fn to_pixels(sel: egui::Rect, view: egui::Rect, image_size: [u32; 2]) -> Rec
     Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
 }
 
-/// Run `action` on `image`: copy to the clipboard or save as PNG.
+/// Crop `rect` out of `image` and burn `annotations` into it.
+pub fn render(image: &RgbaImage, rect: Rect, annotations: &[Annotation]) -> Option<RgbaImage> {
+    let cropped = capture::crop(image, rect)?;
+    Some(if annotations.is_empty() { cropped } else { annotate::flatten(&cropped, annotations) })
+}
+
+/// Run `outcome` on `image`: crop, annotate, then copy to the clipboard or save as PNG.
 /// Returns a human-readable status line.
-pub fn apply(action: Action, image: &RgbaImage) -> Result<String, String> {
-    let (rect, save) = match action {
+pub fn apply(outcome: Outcome, image: &RgbaImage) -> Result<String, String> {
+    let save = match outcome.action {
         Action::Cancel => return Ok("cancelled".into()),
-        Action::Copy(r) => (r, false),
-        Action::Save(r) => (r, true),
+        Action::Copy => false,
+        Action::Save => true,
     };
-    let img = capture::crop(image, rect).ok_or("empty selection")?;
+    let img = render(image, outcome.rect, &outcome.annotations).ok_or("empty selection")?;
     if save {
         let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
         let secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|e| e.to_string())?
             .as_secs();
-        let path = save_path(Path::new(&home), secs);
+        let path = save_path(Path::new(&home), secs, local_utc_offset(secs));
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
         }
@@ -194,10 +250,31 @@ fn copy_to_clipboard(img: &RgbaImage) -> Result<(), String> {
     cb.set_image(data).map_err(|e| format!("clipboard: {e}"))
 }
 
-/// `<home>/Pictures/looma/looma-YYYY-MM-DD_HH-MM-SS.png` (UTC).
-pub fn save_path(home: &Path, unix_secs: u64) -> PathBuf {
-    let (days, rem) = (unix_secs / 86_400, unix_secs % 86_400);
-    let (y, m, d) = civil_from_days(days as i64);
+/// Seconds east of UTC for the local time zone at `unix_secs` (0 if unknown).
+#[cfg(unix)]
+fn local_utc_offset(unix_secs: u64) -> i64 {
+    // `tm_gmtoff` is i64 on 64-bit targets but c_long (i32) on 32-bit ones.
+    #[allow(clippy::useless_conversion)]
+    let widen = |v: libc::c_long| i64::from(v);
+    let t = unix_secs as libc::time_t;
+    // SAFETY: `localtime_r` only writes into the zeroed `tm` we own and reads `t`.
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&t, &mut tm).is_null() { 0 } else { widen(tm.tm_gmtoff) }
+    }
+}
+
+#[cfg(not(unix))]
+fn local_utc_offset(_unix_secs: u64) -> i64 {
+    0
+}
+
+/// `<home>/Pictures/looma/looma-YYYY-MM-DD_HH-MM-SS.png`, with the timestamp
+/// shifted by `utc_offset_secs` (seconds east of UTC; 0 = UTC).
+pub fn save_path(home: &Path, unix_secs: u64, utc_offset_secs: i64) -> PathBuf {
+    let local = unix_secs as i64 + utc_offset_secs;
+    let (days, rem) = (local.div_euclid(86_400), local.rem_euclid(86_400));
+    let (y, m, d) = civil_from_days(days);
     let name = format!(
         "looma-{y:04}-{m:02}-{d:02}_{:02}-{:02}-{:02}.png",
         rem / 3600,
@@ -252,9 +329,38 @@ mod tests {
     #[test]
     fn save_path_uses_utc_timestamp() {
         let home = Path::new("/home/u");
-        assert_eq!(save_path(home, 0), PathBuf::from("/home/u/Pictures/looma/looma-1970-01-01_00-00-00.png"));
-        assert_eq!(save_path(home, 1_764_684_425), PathBuf::from("/home/u/Pictures/looma/looma-2025-12-02_14-07-05.png"));
-        assert_eq!(save_path(home, 951_782_400), PathBuf::from("/home/u/Pictures/looma/looma-2000-02-29_00-00-00.png"));
+        assert_eq!(save_path(home, 0, 0), PathBuf::from("/home/u/Pictures/looma/looma-1970-01-01_00-00-00.png"));
+        assert_eq!(save_path(home, 1_764_684_425, 0), PathBuf::from("/home/u/Pictures/looma/looma-2025-12-02_14-07-05.png"));
+        assert_eq!(save_path(home, 951_782_400, 0), PathBuf::from("/home/u/Pictures/looma/looma-2000-02-29_00-00-00.png"));
+    }
+
+    #[test]
+    fn save_path_applies_utc_offset_across_midnight() {
+        let home = Path::new("/home/u");
+        // UTC+5:30 rolls forward within the day.
+        assert_eq!(save_path(home, 0, 19_800), PathBuf::from("/home/u/Pictures/looma/looma-1970-01-01_05-30-00.png"));
+        // UTC-5 at the epoch is the previous day/year.
+        assert_eq!(save_path(home, 0, -18_000), PathBuf::from("/home/u/Pictures/looma/looma-1969-12-31_19-00-00.png"));
+        // UTC+10 at 2025-12-02 14:07:05Z crosses into the next day.
+        assert_eq!(save_path(home, 1_764_684_425, 36_000), PathBuf::from("/home/u/Pictures/looma/looma-2025-12-03_00-07-05.png"));
+    }
+
+    #[test]
+    fn render_without_annotations_is_plain_crop() {
+        let img = RgbaImage::from_pixel(10, 10, image::Rgba([1, 2, 3, 255]));
+        let rect = Rect { x: 2, y: 2, w: 4, h: 3 };
+        assert_eq!(render(&img, rect, &[]), capture::crop(&img, rect));
+        assert_eq!(render(&img, Rect { x: 0, y: 0, w: 0, h: 0 }, &[]), None);
+    }
+
+    #[test]
+    fn render_burns_annotations_into_the_crop() {
+        let img = RgbaImage::from_pixel(10, 10, image::Rgba([0, 0, 0, 255]));
+        let rect = Rect { x: 2, y: 2, w: 4, h: 4 };
+        let hl = Annotation::Highlight { min: (0.0, 0.0), max: (2.0, 2.0), color: [255, 255, 255, 255] };
+        let out = render(&img, rect, &[hl]).unwrap();
+        assert_eq!(out.dimensions(), (4, 4));
+        assert_eq!(out.get_pixel(0, 0).0, [255, 255, 255, 255]);
+        assert_eq!(out.get_pixel(3, 3).0, [0, 0, 0, 255]);
     }
 }
-

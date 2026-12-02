@@ -6,6 +6,8 @@
 //! - `looma pin <png>`: short-lived always-on-top window showing an image.
 
 mod capture;
+mod overlay;
+mod platform;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -64,28 +66,38 @@ fn main() -> ExitCode {
             print!("{USAGE}");
             ExitCode::SUCCESS
         }
-        Command::Capture { save: Some(path) } => match save_full_screen(&path) {
-            Ok(()) => {
-                println!("saved {}", path.display());
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                eprintln!("error: {e}");
-                ExitCode::FAILURE
-            }
-        },
-        Command::Daemon | Command::Capture { save: None } | Command::Pin(_) => {
-            eprintln!("error: not implemented yet");
+        Command::Capture { save: Some(path) } => report(save_full_screen(&path)),
+        Command::Capture { save: None } => report(capture_interactive()),
+        Command::Daemon | Command::Pin(_) => report(Err("not implemented yet".into())),
+    }
+}
+
+/// Print the outcome and map it to an exit code.
+fn report(result: Result<String, String>) -> ExitCode {
+    match result {
+        Ok(msg) => {
+            println!("{msg}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
             ExitCode::FAILURE
         }
     }
 }
 
-fn save_full_screen(path: &Path) -> Result<(), String> {
+fn save_full_screen(path: &Path) -> Result<String, String> {
     let shot = capture::primary(capture::capture_monitors()?).ok_or("no monitors found")?;
     shot.image
         .save(path)
-        .map_err(|e| format!("saving {}: {e}", path.display()))
+        .map_err(|e| format!("saving {}: {e}", path.display()))?;
+    Ok(format!("saved {}", path.display()))
+}
+
+fn capture_interactive() -> Result<String, String> {
+    let shot = capture::primary(capture::capture_monitors()?).ok_or("no monitors found")?;
+    let action = overlay::run(&shot)?;
+    overlay::apply(action, &shot.image)
 }
 
 #[cfg(test)]

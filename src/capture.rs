@@ -9,7 +9,6 @@
 use image::RgbaImage;
 
 /// One captured monitor, in global logical coordinates.
-#[allow(dead_code)] // x, y, scale are used by the overlay (T3)
 pub struct MonitorShot {
     pub x: i32,
     pub y: i32,
@@ -19,7 +18,6 @@ pub struct MonitorShot {
 }
 
 /// A rectangle in image pixel coordinates.
-#[allow(dead_code)] // used by the selection overlay (T3)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rect {
     pub x: i64,
@@ -57,7 +55,6 @@ pub fn primary(shots: Vec<MonitorShot>) -> Option<MonitorShot> {
 
 /// Crop `img` to `rect`, clamped to the image bounds. Negative sizes are
 /// normalized (dragging up/left). Returns `None` if the result is empty.
-#[allow(dead_code)] // used by the selection overlay (T3)
 pub fn crop(img: &RgbaImage, rect: Rect) -> Option<RgbaImage> {
     let (x0, x1) = ordered(rect.x, rect.w, img.width());
     let (y0, y1) = ordered(rect.y, rect.h, img.height());
@@ -69,7 +66,6 @@ pub fn crop(img: &RgbaImage, rect: Rect) -> Option<RgbaImage> {
 }
 
 /// Normalize a (start, size) span and clamp it to `0..=limit`.
-#[allow(dead_code)]
 fn ordered(start: i64, size: i64, limit: u32) -> (i64, i64) {
     let (a, b) = if size < 0 { (start + size, start) } else { (start, start + size) };
     let limit = i64::from(limit);

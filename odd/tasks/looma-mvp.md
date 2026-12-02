@@ -13,7 +13,7 @@ Architecture: tiny resident daemon (tray + global hotkey, no GPU) spawns a short
 - S8 (out of MVP): "Extras: OCR, color picker, regla de píxeles"
 
 ## Tasks
-- T1 [S1,S3] Scaffold: git, cargo binary `looma` with subcommands `daemon`, `capture`, `pin <png>` — inline — commit: pending
+- T1 [S1,S3] Scaffold: git, cargo binary `looma` with subcommands `daemon`, `capture`, `pin <png>` — inline — commit: d6a8248 (done)
 - T2 [S2,S4] Capture backend: macOS + X11 via xcap, Wayland via xdg-desktop-portal Screenshot (ashpd) — inline — commit: pending
 - T3 [S4] Capture overlay (egui): frozen screenshot, region/full selection, copy to clipboard, save PNG — inline — commit: pending
 - T4 [S5] Annotation editor: arrow, rect, text, blur/pixelate, highlighter; flatten to PNG — inline — commit: pending

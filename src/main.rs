@@ -5,7 +5,9 @@
 //! - `looma capture` : short-lived egui process (overlay + editor), exits when done.
 //! - `looma pin <png>`: short-lived always-on-top window showing an image.
 
-use std::path::PathBuf;
+mod capture;
+
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "\
@@ -14,6 +16,8 @@ looma - lightweight screenshot tool
 Usage:
   looma daemon          Run the tray + global hotkey daemon
   looma capture         Capture the screen and open the selection overlay
+  looma capture --save <file.png>
+                        Capture the primary monitor straight to a PNG file
   looma pin <file.png>  Pin an image in an always-on-top window
   looma help            Show this help
 ";
@@ -21,7 +25,7 @@ Usage:
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
     Daemon,
-    Capture,
+    Capture { save: Option<PathBuf> },
     Pin(PathBuf),
     Help,
 }
@@ -31,7 +35,14 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String
     match it.next().as_deref() {
         None | Some("help" | "-h" | "--help") => Ok(Command::Help),
         Some("daemon") => Ok(Command::Daemon),
-        Some("capture") => Ok(Command::Capture),
+        Some("capture") => match it.next().as_deref() {
+            None => Ok(Command::Capture { save: None }),
+            Some("--save") => it
+                .next()
+                .map(|p| Command::Capture { save: Some(PathBuf::from(p)) })
+                .ok_or_else(|| "capture: --save needs <file.png>".to_string()),
+            Some(other) => Err(format!("capture: unknown option: {other}")),
+        },
         Some("pin") => it
             .next()
             .map(|p| Command::Pin(PathBuf::from(p)))
@@ -53,11 +64,28 @@ fn main() -> ExitCode {
             print!("{USAGE}");
             ExitCode::SUCCESS
         }
-        Command::Daemon | Command::Capture | Command::Pin(_) => {
+        Command::Capture { save: Some(path) } => match save_full_screen(&path) {
+            Ok(()) => {
+                println!("saved {}", path.display());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Command::Daemon | Command::Capture { save: None } | Command::Pin(_) => {
             eprintln!("error: not implemented yet");
             ExitCode::FAILURE
         }
     }
+}
+
+fn save_full_screen(path: &Path) -> Result<(), String> {
+    let shot = capture::primary(capture::capture_monitors()?).ok_or("no monitors found")?;
+    shot.image
+        .save(path)
+        .map_err(|e| format!("saving {}: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -72,7 +100,11 @@ mod tests {
     fn parses_subcommands() {
         assert_eq!(parse(&[]), Ok(Command::Help));
         assert_eq!(parse(&["daemon"]), Ok(Command::Daemon));
-        assert_eq!(parse(&["capture"]), Ok(Command::Capture));
+        assert_eq!(parse(&["capture"]), Ok(Command::Capture { save: None }));
+        assert_eq!(
+            parse(&["capture", "--save", "s.png"]),
+            Ok(Command::Capture { save: Some("s.png".into()) })
+        );
         assert_eq!(parse(&["pin", "a.png"]), Ok(Command::Pin("a.png".into())));
     }
 
@@ -80,5 +112,13 @@ mod tests {
     fn rejects_bad_input() {
         assert_eq!(parse(&["pin"]), Err("pin: missing <file.png>".into()));
         assert_eq!(parse(&["nope"]), Err("unknown command: nope".into()));
+        assert_eq!(
+            parse(&["capture", "--save"]),
+            Err("capture: --save needs <file.png>".into())
+        );
+        assert_eq!(
+            parse(&["capture", "-x"]),
+            Err("capture: unknown option: -x".into())
+        );
     }
 }

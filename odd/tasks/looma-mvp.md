@@ -29,3 +29,4 @@ Architecture: tiny resident daemon (tray + global hotkey, no GPU) spawns a short
 - L5: T2 verified on macOS: `looma capture --save` → 1920x1080 PNG in 0.23s; release binary 345K. xcap 0.9.11 handles Wayland internally.
 - L6: T3 verified by user on macOS: selection exact, Cmd+S saves crisp PNG, focus returns to previous app (fix: remember frontmost app + restore before close; hide menu bar/Dock via presentationOptions). "Dark/blurry" copy was Ghostty translucent blurred background, not a bug. Follow-ups: save filename uses UTC (switch to local time); Linux clipboard ownership (L4) still pending.
 - L7: Slice boundary 1 = d6a8248..65e7acd (T1-T3, ~519 authored lines). Next slice starts with T4.
+- L8: PR #1 (T1-T3) merged into main by user request ("Puedes aceptar tu mismo la PR?"), merge commit 8598892. RDD assess: medium, reviewDue false (under_budget). No CI configured.

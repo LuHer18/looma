@@ -14,7 +14,7 @@ Architecture: tiny resident daemon (tray + global hotkey, no GPU) spawns a short
 
 ## Tasks
 - T1 [S1,S3] Scaffold: git, cargo binary `looma` with subcommands `daemon`, `capture`, `pin <png>` — inline — commit: d6a8248 (done)
-- T2 [S2,S4] Capture backend: macOS + X11 via xcap, Wayland via xdg-desktop-portal Screenshot (ashpd) — inline — commit: pending
+- T2 [S2,S4] Capture backend: macOS + X11 via xcap, Wayland via xcap (GNOME Shell → xdg portal → wlroots; ashpd not needed) — inline — commit: f7c01c1 (done; verified on macOS, Linux pending)
 - T3 [S4] Capture overlay (egui): frozen screenshot, region/full selection, copy to clipboard, save PNG — inline — commit: pending
 - T4 [S5] Annotation editor: arrow, rect, text, blur/pixelate, highlighter; flatten to PNG — inline — commit: pending
 - T5 [S6] Pin window: always-on-top borderless image window — inline — commit: pending
@@ -26,3 +26,4 @@ Architecture: tiny resident daemon (tray + global hotkey, no GPU) spawns a short
 - L2 (user answers): MVP = "Captura de región/pantalla completa → portapapeles, Editor de anotaciones, Pin flotante de captura"; Linux = "Wayland + X11"; trigger = "Daemon con tray + hotkey global (Recomendado)"; toolchain = "Sí, instalalo vos".
 - L3: rustup installed rustc 1.100.1 stable (aarch64-apple-darwin). Dev host is macOS; Linux paths need verification on a Linux machine.
 - L4 (decision): clipboard on Linux is lost when the owning process exits; the daemon (long-lived) will own the clipboard, the capture child hands the PNG back via stdout/IPC. Standalone `looma capture` (no daemon) keeps a background clipboard holder (arboard wait) until replaced.
+- L5: T2 verified on macOS: `looma capture --save` → 1920x1080 PNG in 0.23s; release binary 345K. xcap 0.9.11 handles Wayland internally.

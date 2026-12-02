@@ -17,7 +17,7 @@ Architecture: tiny resident daemon (tray + global hotkey, no GPU) spawns a short
 - T2 [S2,S4] Capture backend: macOS + X11 via xcap, Wayland via xcap (GNOME Shell → xdg portal → wlroots; ashpd not needed) — inline — commit: f7c01c1 (done; verified on macOS, Linux pending)
 - T3 [S4] Capture overlay (egui): frozen screenshot, region/full selection, copy to clipboard, save PNG — inline — commit: 54e0efa (done; verified on macOS by user)
 - T4 [S5] Annotation editor: arrow, rect, text, blur/pixelate, highlighter; flatten to PNG — inline + workers — commit: 98f8bf0 (done; verified on macOS by user)
-- T5 [S6] Pin window: always-on-top borderless image window — inline — commit: pending
+- T5 [S6] Pin window: always-on-top borderless image window — worker + inline — commit: 6ac7b63 (done; verified on macOS by user)
 - T6 [S7,S3] Daemon: tray (macOS tray-icon, Linux ksni/SNI) + global hotkey (global-hotkey on macOS/X11, GlobalShortcuts portal on Wayland, fallback: DE shortcut running `looma capture`); spawns child process — inline — commit: pending
 - T7 [S3] Measure idle/active RSS & CPU, README with install/permissions notes — inline — commit: pending
 
@@ -33,3 +33,4 @@ Architecture: tiny resident daemon (tray + global hotkey, no GPU) spawns a short
 - L9: T4 verified by user on macOS (rect, arrow, pixelate, text burned in). Blur delivered as pixelate. Esc cancels whole capture (not back to selection). Engine src/annotate.rs, UI src/editor.rs; save filename now local time (libc localtime_r).
 - L10: Slice 2 = 72f0ab8..1d38a81 (T4, ~965 authored lines, one feature unit: engine + UI + tests).
 - L11: PR #2 (T4) merged into main by user request ("realiza el PR y mergealo"), merge commit 025d1ab. RDD assess: medium, reviewDue false.
+- L12: T5 verified by user on macOS (Cmd+P pins selection; "pinned 614x469"). Cmd+P without a selection now does nothing (whole-screen pin just covered the screen). Pin process idle: 0% CPU, ~100 MB RSS (egui/GL baseline on macOS) - revisit in T7.

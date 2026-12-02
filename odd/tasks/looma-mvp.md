@@ -31,3 +31,4 @@ Architecture: tiny resident daemon (tray + global hotkey, no GPU) spawns a short
 - L7: Slice boundary 1 = d6a8248..65e7acd (T1-T3, ~519 authored lines). Next slice starts with T4.
 - L8: PR #1 (T1-T3) merged into main by user request ("Puedes aceptar tu mismo la PR?"), merge commit 8598892. RDD assess: medium, reviewDue false (under_budget). No CI configured.
 - L9: T4 verified by user on macOS (rect, arrow, pixelate, text burned in). Blur delivered as pixelate. Esc cancels whole capture (not back to selection). Engine src/annotate.rs, UI src/editor.rs; save filename now local time (libc localtime_r).
+- L10: Slice 2 = 72f0ab8..1d38a81 (T4, ~965 authored lines, one feature unit: engine + UI + tests).

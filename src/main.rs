@@ -7,6 +7,7 @@
 
 mod annotate;
 mod capture;
+mod daemon;
 mod editor;
 mod overlay;
 mod pin;
@@ -20,6 +21,7 @@ looma - lightweight screenshot tool
 
 Usage:
   looma daemon          Run the tray + global hotkey daemon
+                        (Cmd+Shift+2 on macOS, Ctrl+Shift+2 elsewhere starts a capture)
   looma capture         Capture the screen and open the selection overlay
   looma capture --save <file.png>
                         Capture the primary monitor straight to a PNG file
@@ -73,7 +75,7 @@ fn main() -> ExitCode {
         Command::Capture { save: Some(path) } => report(save_full_screen(&path)),
         Command::Capture { save: None } => report(capture_interactive()),
         Command::Pin(source) => report(pin::load(&source).and_then(pin::run).map(|()| "pin closed".into())),
-        Command::Daemon => report(Err("not implemented yet".into())),
+        Command::Daemon => report(daemon::run().map(|()| "daemon stopped".into())),
     }
 }
 

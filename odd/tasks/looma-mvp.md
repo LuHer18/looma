@@ -1,0 +1,28 @@
+# looma-mvp
+Low-resource Shottr-like screenshot tool in Rust + egui for macOS and Linux (Wayland + X11).
+Architecture: tiny resident daemon (tray + global hotkey, no GPU) spawns a short-lived egui process per capture.
+
+## Specs
+- S1: "proyecto similar a Shottr pero con egui"
+- S2: "que funcione par linux y mac principalmente"; Linux display servers: "Wayland + X11"
+- S3: "La idea es disminuir el consumo" — idle daemon must not hold an egui/GPU context; egui lives only while a capture/editor/pin window is open.
+- S4: MVP: "Captura de región/pantalla completa → portapapeles" ("El núcleo: seleccionar área, copiar y/o guardar PNG.")
+- S5: MVP: "Editor de anotaciones" ("Flechas, rectángulos, texto, blur/pixelado, highlighter.")
+- S6: MVP: "Pin flotante de captura" ("Ventana siempre-encima con la captura, como Shottr.")
+- S7: Trigger: "Daemon con tray + hotkey global" ("Experiencia Shottr; daemon liviano, egui solo al capturar.")
+- S8 (out of MVP): "Extras: OCR, color picker, regla de píxeles"
+
+## Tasks
+- T1 [S1,S3] Scaffold: git, cargo binary `looma` with subcommands `daemon`, `capture`, `pin <png>` — inline — commit: pending
+- T2 [S2,S4] Capture backend: macOS + X11 via xcap, Wayland via xdg-desktop-portal Screenshot (ashpd) — inline — commit: pending
+- T3 [S4] Capture overlay (egui): frozen screenshot, region/full selection, copy to clipboard, save PNG — inline — commit: pending
+- T4 [S5] Annotation editor: arrow, rect, text, blur/pixelate, highlighter; flatten to PNG — inline — commit: pending
+- T5 [S6] Pin window: always-on-top borderless image window — inline — commit: pending
+- T6 [S7,S3] Daemon: tray (macOS tray-icon, Linux ksni/SNI) + global hotkey (global-hotkey on macOS/X11, GlobalShortcuts portal on Wayland, fallback: DE shortcut running `looma capture`); spawns child process — inline — commit: pending
+- T7 [S3] Measure idle/active RSS & CPU, README with install/permissions notes — inline — commit: pending
+
+## Log
+- L1 (user, verbatim): "Hola, dentro de esta carpeta quiero hacer un proyecto similar a Shottr pero con egui, que funcione par linux y mac principalmente. La idea es disminuir el consumo, dime que requieres y la vamos construyendo."
+- L2 (user answers): MVP = "Captura de región/pantalla completa → portapapeles, Editor de anotaciones, Pin flotante de captura"; Linux = "Wayland + X11"; trigger = "Daemon con tray + hotkey global (Recomendado)"; toolchain = "Sí, instalalo vos".
+- L3: rustup installed rustc 1.100.1 stable (aarch64-apple-darwin). Dev host is macOS; Linux paths need verification on a Linux machine.
+- L4 (decision): clipboard on Linux is lost when the owning process exits; the daemon (long-lived) will own the clipboard, the capture child hands the PNG back via stdout/IPC. Standalone `looma capture` (no daemon) keeps a background clipboard holder (arboard wait) until replaced.

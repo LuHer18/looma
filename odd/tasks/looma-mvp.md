@@ -16,7 +16,7 @@ Architecture: tiny resident daemon (tray + global hotkey, no GPU) spawns a short
 - T1 [S1,S3] Scaffold: git, cargo binary `looma` with subcommands `daemon`, `capture`, `pin <png>` — inline — commit: d6a8248 (done)
 - T2 [S2,S4] Capture backend: macOS + X11 via xcap, Wayland via xcap (GNOME Shell → xdg portal → wlroots; ashpd not needed) — inline — commit: f7c01c1 (done; verified on macOS, Linux pending)
 - T3 [S4] Capture overlay (egui): frozen screenshot, region/full selection, copy to clipboard, save PNG — inline — commit: 54e0efa (done; verified on macOS by user)
-- T4 [S5] Annotation editor: arrow, rect, text, blur/pixelate, highlighter; flatten to PNG — inline — commit: pending
+- T4 [S5] Annotation editor: arrow, rect, text, blur/pixelate, highlighter; flatten to PNG — inline + workers — commit: 98f8bf0 (done; verified on macOS by user)
 - T5 [S6] Pin window: always-on-top borderless image window — inline — commit: pending
 - T6 [S7,S3] Daemon: tray (macOS tray-icon, Linux ksni/SNI) + global hotkey (global-hotkey on macOS/X11, GlobalShortcuts portal on Wayland, fallback: DE shortcut running `looma capture`); spawns child process — inline — commit: pending
 - T7 [S3] Measure idle/active RSS & CPU, README with install/permissions notes — inline — commit: pending
@@ -29,3 +29,6 @@ Architecture: tiny resident daemon (tray + global hotkey, no GPU) spawns a short
 - L5: T2 verified on macOS: `looma capture --save` → 1920x1080 PNG in 0.23s; release binary 345K. xcap 0.9.11 handles Wayland internally.
 - L6: T3 verified by user on macOS: selection exact, Cmd+S saves crisp PNG, focus returns to previous app (fix: remember frontmost app + restore before close; hide menu bar/Dock via presentationOptions). "Dark/blurry" copy was Ghostty translucent blurred background, not a bug. Follow-ups: save filename uses UTC (switch to local time); Linux clipboard ownership (L4) still pending.
 - L7: Slice boundary 1 = d6a8248..65e7acd (T1-T3, ~519 authored lines). Next slice starts with T4.
+- L8: PR #1 (T1-T3) merged into main by user request ("Puedes aceptar tu mismo la PR?"), merge commit 8598892. RDD assess: medium, reviewDue false (under_budget). No CI configured.
+- L9: T4 verified by user on macOS (rect, arrow, pixelate, text burned in). Blur delivered as pixelate. Esc cancels whole capture (not back to selection). Engine src/annotate.rs, UI src/editor.rs; save filename now local time (libc localtime_r).
+- L10: Slice 2 = 72f0ab8..1d38a81 (T4, ~965 authored lines, one feature unit: engine + UI + tests).

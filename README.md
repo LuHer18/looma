@@ -88,14 +88,37 @@ cargo build --release
 
 ### Linux build dependencies
 
-Not verified on a Linux machine yet. These are the system libraries the
-dependencies link against (Debian/Ubuntu names; Fedora uses `-devel`):
+Verified on Fedora 45 (KDE Plasma 6, Wayland):
+
+```sh
+sudo dnf install rust cargo clang clang-devel pkgconf-pkg-config \
+  pipewire-devel libxcb-devel mesa-libgbm-devel wayland-devel \
+  libxkbcommon-devel mesa-libEGL-devel
+```
+
+Debian/Ubuntu names (not verified yet):
 
 ```sh
 sudo apt install build-essential pkg-config clang libclang-dev \
   libpipewire-0.3-dev libxcb1-dev libgbm-dev libwayland-dev \
   libxkbcommon-dev libegl1-mesa-dev
 ```
+
+These are only needed to build. The binary itself uses the runtime
+libraries every desktop already has (PipeWire, xcb, Wayland, EGL).
+
+### Running on Linux
+
+```sh
+target/release/looma daemon
+```
+
+On start the daemon installs its launcher entry and icon in
+`~/.local/share/applications/io.github.luher18.looma.desktop` and
+`~/.local/share/icons/hicolor/256x256/apps/`. Wayland desktops find looma's
+name and icon, and the shortcuts portal its app id, through that entry.
+Tray icon → **Open at Login** adds `~/.config/autostart/io.github.luher18.looma.desktop`.
+Both point at the binary the daemon runs from.
 
 ## Usage
 
@@ -109,7 +132,7 @@ looma pin f.png            # pin an image (or `looma pin -` to read stdin)
 looma preview f.png        # open the preview card for an image
 ```
 
-Global hotkeys (Ctrl instead of Cmd on Linux X11; on Wayland, see below):
+Global hotkeys (Ctrl instead of Cmd on Linux; on Wayland, see below):
 
 | Key | Action |
 |---|---|
@@ -122,7 +145,8 @@ arrives as F13; looma listens for both. On Linux, GNOME and KDE usually grab
 Print Screen themselves. If looma can't register it, the daemon logs a warning;
 free the key in your desktop's settings.
 
-The tray menu offers Capture Region, Capture Full Screen, Settings… and Quit.
+The tray menu offers Capture Region, Capture Full Screen, Settings…, Open at
+Login and Quit.
 
 ### Changing the shortcuts
 
@@ -218,20 +242,34 @@ it out of the box.
 
 ### Linux Wayland
 
-- Wayland does not let apps grab global keys, so the daemon does not register
-  the hotkey. Bind `looma capture` to a shortcut in your desktop settings
-  (GNOME: Settings → Keyboard → Custom Shortcuts; KDE: Shortcuts → Custom).
-  The tray menu still works.
+- Wayland does not let apps grab global keys. The daemon asks the desktop to
+  bind them through the GlobalShortcuts portal (KDE Plasma 6, GNOME 48+,
+  Hyprland, …), proposing the keys from `config.toml`. The desktop asks you
+  to confirm them the first time and remembers them; to change them, open
+  tray icon → **Settings…**, which opens the desktop's own shortcut dialog.
+  If your desktop has no such portal, the daemon says so; then bind
+  `looma capture` to a shortcut in your desktop settings.
+- **Shift + digit shortcuts on non-US-standard layouts.** The default
+  Ctrl+Shift+2 and Ctrl+Shift+1 are proposed as text. On layouts where
+  Shift+2 types another character (`@` on US international, `"` on Spanish),
+  KDE receives Ctrl+@ instead and the shortcut never fires, although it shows
+  as assigned. Fix it once: tray icon → **Settings…**, click the shortcut, and
+  press the keys yourself. KDE records what it really receives (for example
+  Control+@) and from then on it works.
+- Print Screen is usually taken by the desktop's own screenshot tool
+  (Spectacle on KDE), so "Choose region or full screen" may start unassigned.
 - Screen capture goes through GNOME Shell, the xdg-desktop-portal, or
   wlroots (screencopy), depending on the compositor. The portal may ask for
   permission on first use.
+- The capture overlay opens fullscreen, because Wayland ignores window
+  positions.
 - Clipboard: on Linux the copied image would disappear when the capture
   process exits, so a tiny `looma clip` process keeps it available until you
   copy something else.
 
 ## Status
 
-The MVP works on macOS. The Linux code paths compile only on Linux, so they have
-not been built or tested yet.
+The MVP works on macOS and on Linux (tested on Fedora 45, KDE Plasma 6,
+Wayland). Other Linux desktops and X11 have not been tested yet.
 
 Not done yet: color picker, pixel ruler.

@@ -15,7 +15,7 @@ mod config;
 mod daemon;
 mod editor;
 mod icons;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod login;
 mod ocr;
 mod overlay;
@@ -23,6 +23,8 @@ mod overlay;
 mod pasteboard;
 mod pin;
 mod platform;
+#[cfg(target_os = "linux")]
+mod portal_keys;
 mod preview;
 mod settings;
 

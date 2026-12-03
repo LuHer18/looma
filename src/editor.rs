@@ -197,6 +197,30 @@ const TOOLS: [(Tool, Icon, &str, egui::Key); 5] = [
     ),
 ];
 
+/// Width in points of the handle that moves the text being typed.
+const GRIP_W: f32 = 12.0;
+
+/// Move the text anchor `pos` by `delta` (image pixels), kept inside the image.
+fn move_text(pos: Point, delta: egui::Vec2, img: [u32; 2]) -> Point {
+    (
+        (pos.0 + delta.x).clamp(0.0, img[0] as f32),
+        (pos.1 + delta.y).clamp(0.0, img[1] as f32),
+    )
+}
+
+/// Draw the text grip: a rounded pill with two columns of dots.
+fn paint_grip(painter: &egui::Painter, rect: egui::Rect, active: bool) {
+    let bg = egui::Color32::from_black_alpha(if active { 200 } else { 140 });
+    painter.rect_filled(rect, 3.0, bg);
+    let dot = egui::Color32::from_gray(if active { 255 } else { 200 });
+    let c = rect.center();
+    for dx in [-2.5, 2.5] {
+        for dy in [-5.0, 0.0, 5.0] {
+            painter.circle_filled(c + egui::vec2(dx, dy), 1.2, dot);
+        }
+    }
+}
+
 /// A text annotation being typed; `pos` is in image pixels.
 struct PendingText {
     pos: Point,
@@ -471,20 +495,45 @@ impl Editor {
         let mut commit = false;
         if let Some(t) = &mut self.text {
             let font = egui::FontId::proportional((t.style.text_size() * map.scale).max(10.0));
+            let height = font.size * 1.6;
+
+            // Grip left of the box: drag it to move the text while typing.
+            let grip_at = |at: egui::Pos2| {
+                egui::Rect::from_min_size(
+                    at - egui::vec2(GRIP_W + 4.0, 0.0),
+                    egui::vec2(GRIP_W, height),
+                )
+            };
+            let grip = ui
+                .interact(
+                    grip_at(map.to_screen(t.pos)),
+                    egui::Id::unique("looma-text-grip"),
+                    egui::Sense::drag(),
+                )
+                .on_hover_cursor(egui::CursorIcon::Grab);
+            if grip.dragged() {
+                ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+                t.pos = move_text(t.pos, grip.drag_delta() / map.scale, self.size);
+            }
+            let held = grip.is_pointer_button_down_on() || grip.dragged() || grip.drag_stopped();
+
             let at = map.to_screen(t.pos);
-            let area = egui::Rect::from_min_size(at, egui::vec2(260.0, font.size * 1.6));
+            paint_grip(ui.painter(), grip_at(at), held || grip.hovered());
+
+            let area = egui::Rect::from_min_size(at, egui::vec2(260.0, height));
             let edit = egui::TextEdit::singleline(&mut t.value)
                 .id(egui::Id::unique("looma-text"))
                 .font(font)
                 .text_color(color32(t.style.rgba()));
             let resp = ui.put(area, edit);
-            if t.fresh {
+            if t.fresh || held {
+                // Pressing the grip takes focus from the box; hand it back.
                 resp.request_focus();
                 t.fresh = false;
             }
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 discard = true;
-            } else if resp.lost_focus() {
+            } else if resp.lost_focus() && !held {
                 commit = true;
             }
         }
@@ -558,6 +607,12 @@ mod tests {
 
     fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> egui::Rect {
         egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1))
+    }
+
+    #[test]
+    fn move_text_shifts_and_stays_inside_image() {
+        assert_eq!(move_text((10.0, 10.0), egui::vec2(5.0, -3.0), IMG), (15.0, 7.0));
+        assert_eq!(move_text((10.0, 10.0), egui::vec2(-50.0, 900.0), IMG), (0.0, IMG[1] as f32));
     }
 
     #[test]

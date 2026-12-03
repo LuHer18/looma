@@ -90,6 +90,9 @@ by itself once you paste the capture somewhere with Cmd+V or Ctrl+V (as in
 Claude Code in a terminal). Pasting from a menu does not close it. Otherwise it stays until you
 close it. Drag it anywhere.
 
+Starting a new capture closes an open card first (pins stay). The card's
+capture stays on the clipboard.
+
 Clipboard managers (Raycast, Maccy, …) do not record the capture while the card
 is open. That way their automatic read does not count as a paste. They get it
 when the card closes.

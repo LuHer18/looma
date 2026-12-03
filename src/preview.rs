@@ -68,6 +68,9 @@ pub fn editor_size(px: [u32; 2], ppp: f32, area: Vec2) -> Vec2 {
 
 /// Show the preview card for `img`; blocks until it is closed.
 pub fn run(img: RgbaImage) -> Result<(), String> {
+    // First, before any thread exists (see `cards::watch_sigterm`).
+    let (closing, ctx_slot) = crate::cards::watch_sigterm();
+    let _registration = crate::cards::register();
     let px = [img.width(), img.height()];
     let size = card_size(px);
     let mut viewport = egui::ViewportBuilder::default()
@@ -120,7 +123,9 @@ pub fn run(img: RgbaImage) -> Result<(), String> {
                     })
                     .ok()
             };
+            let _ = ctx_slot.set(cc.egui_ctx.clone());
             Ok(Box::new(Card {
+                closing,
                 #[cfg(target_os = "macos")]
                 promise,
                 img,
@@ -172,6 +177,8 @@ const BUTTONS: [(Button, &str); 5] = [
 ];
 
 struct Card {
+    /// Set when a new capture asks this card to close.
+    closing: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The capture promised on the clipboard; pasting it closes the card.
     #[cfg(target_os = "macos")]
     promise: Option<crate::pasteboard::Promise>,
@@ -203,6 +210,11 @@ impl eframe::App for Card {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if self.closing.load(std::sync::atomic::Ordering::SeqCst) {
+            eprintln!("looma preview: closing (new capture)");
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         // Pasted somewhere: the card has done its job (not while editing).
         #[cfg(target_os = "macos")]
         if let Some(wait) = self.promise.as_mut().and_then(|p| p.poll()) {

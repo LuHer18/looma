@@ -9,6 +9,7 @@
 
 mod annotate;
 mod capture;
+mod cards;
 mod clip;
 mod daemon;
 mod editor;
@@ -147,6 +148,8 @@ fn save_full_screen(path: &Path) -> Result<String, String> {
 }
 
 fn capture_interactive() -> Result<String, String> {
+    // A new capture replaces any open preview card (and keeps it out of the shot).
+    cards::close_all();
     let shot = capture::primary(capture::capture_monitors()?).ok_or("no monitors found")?;
     let action = overlay::run(&shot)?;
     overlay::apply(action, &shot.image)

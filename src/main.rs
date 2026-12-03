@@ -4,16 +4,23 @@
 //! - `looma daemon`  : resident, no GPU/egui; tray + global hotkey; spawns children.
 //! - `looma capture` : short-lived egui process (overlay + editor), exits when done.
 //! - `looma pin <png>`: short-lived always-on-top window showing an image.
-//! - `looma clip`    : (internal, Linux) holds a copied PNG on the clipboard.
+//! - `looma preview <png>`: short-lived card with actions for a capture.
+//! - `looma clip`    : (internal, Linux) holds copied data on the clipboard.
 
 mod annotate;
 mod capture;
+mod cards;
 mod clip;
 mod daemon;
 mod editor;
+mod icons;
+mod ocr;
 mod overlay;
+#[cfg(target_os = "macos")]
+mod pasteboard;
 mod pin;
 mod platform;
+mod preview;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -29,8 +36,11 @@ Usage:
                         Capture the primary monitor straight to a PNG file
   looma pin <file.png>  Pin an image in an always-on-top window
   looma pin -           Same, reading the PNG from stdin
-  looma clip            Put a PNG from stdin on the clipboard (on Linux it
-                        stays running until another app replaces it)
+  looma preview <file.png>
+                        Show the preview card (edit/copy/save/OCR/pin);
+                        `-` reads the PNG from stdin
+  looma clip [--text]   Put a PNG (or text) from stdin on the clipboard (on
+                        Linux it stays running until another app replaces it)
   looma help            Show this help
 ";
 
@@ -39,8 +49,18 @@ enum Command {
     Daemon,
     Capture { save: Option<PathBuf> },
     Pin(pin::Source),
-    Clip,
+    Preview(pin::Source),
+    Clip { text: bool },
     Help,
+}
+
+/// `-` means stdin, anything else is a file path.
+fn source(arg: String) -> pin::Source {
+    if arg == "-" {
+        pin::Source::Stdin
+    } else {
+        pin::Source::File(PathBuf::from(arg))
+    }
 }
 
 fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String> {
@@ -48,7 +68,15 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String
     match it.next().as_deref() {
         None | Some("help" | "-h" | "--help") => Ok(Command::Help),
         Some("daemon") => Ok(Command::Daemon),
-        Some("clip") => Ok(Command::Clip),
+        Some("clip") => match it.next().as_deref() {
+            None => Ok(Command::Clip { text: false }),
+            Some("--text") => Ok(Command::Clip { text: true }),
+            Some(other) => Err(format!("clip: unknown option: {other}")),
+        },
+        Some("preview") => it
+            .next()
+            .map(|p| Command::Preview(source(p)))
+            .ok_or_else(|| "preview: missing <file.png>".to_string()),
         Some("capture") => match it.next().as_deref() {
             None => Ok(Command::Capture { save: None }),
             Some("--save") => it
@@ -61,13 +89,7 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String
         },
         Some("pin") => it
             .next()
-            .map(|p| {
-                Command::Pin(if p == "-" {
-                    pin::Source::Stdin
-                } else {
-                    pin::Source::File(PathBuf::from(p))
-                })
-            })
+            .map(|p| Command::Pin(source(p)))
             .ok_or_else(|| "pin: missing <file.png>".to_string()),
         Some(other) => Err(format!("unknown command: {other}")),
     }
@@ -93,7 +115,12 @@ fn main() -> ExitCode {
                 .and_then(pin::run)
                 .map(|()| "pin closed".into()),
         ),
-        Command::Clip => report(clip::hold()),
+        Command::Preview(source) => report(
+            pin::load(&source)
+                .and_then(preview::run)
+                .map(|()| "preview closed".into()),
+        ),
+        Command::Clip { text } => report(clip::hold(text)),
         Command::Daemon => report(daemon::run().map(|()| "daemon stopped".into())),
     }
 }
@@ -121,6 +148,8 @@ fn save_full_screen(path: &Path) -> Result<String, String> {
 }
 
 fn capture_interactive() -> Result<String, String> {
+    // A new capture replaces any open preview card (and keeps it out of the shot).
+    cards::close_all();
     let shot = capture::primary(capture::capture_monitors()?).ok_or("no monitors found")?;
     let action = overlay::run(&shot)?;
     overlay::apply(action, &shot.image)
@@ -150,7 +179,16 @@ mod tests {
             Ok(Command::Pin(pin::Source::File("a.png".into())))
         );
         assert_eq!(parse(&["pin", "-"]), Ok(Command::Pin(pin::Source::Stdin)));
-        assert_eq!(parse(&["clip"]), Ok(Command::Clip));
+        assert_eq!(parse(&["clip"]), Ok(Command::Clip { text: false }));
+        assert_eq!(parse(&["clip", "--text"]), Ok(Command::Clip { text: true }));
+        assert_eq!(
+            parse(&["preview", "-"]),
+            Ok(Command::Preview(pin::Source::Stdin))
+        );
+        assert_eq!(
+            parse(&["preview"]),
+            Err("preview: missing <file.png>".into())
+        );
     }
 
     #[test]

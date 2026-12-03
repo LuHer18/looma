@@ -5,6 +5,7 @@
 use eframe::egui;
 
 use crate::annotate::{Annotation, Color, Point};
+use crate::icons::{self, Icon};
 
 pub const PALETTE: [Color; 6] = [
     [235, 64, 52, 255],
@@ -183,12 +184,17 @@ pub enum Event {
     Cancel,
 }
 
-const TOOLS: [(Tool, &str, egui::Key); 5] = [
-    (Tool::Arrow, "Arrow (A)", egui::Key::A),
-    (Tool::Rect, "Rect (R)", egui::Key::R),
-    (Tool::Text, "Text (T)", egui::Key::T),
-    (Tool::Pixelate, "Pixelate (P)", egui::Key::P),
-    (Tool::Highlight, "Highlight (H)", egui::Key::H),
+const TOOLS: [(Tool, Icon, &str, egui::Key); 5] = [
+    (Tool::Arrow, Icon::Arrow, "Arrow (A)", egui::Key::A),
+    (Tool::Rect, Icon::Rect, "Rectangle (R)", egui::Key::R),
+    (Tool::Text, Icon::Text, "Text (T)", egui::Key::T),
+    (Tool::Pixelate, Icon::Pixelate, "Pixelate (P)", egui::Key::P),
+    (
+        Tool::Highlight,
+        Icon::Highlight,
+        "Highlighter (H)",
+        egui::Key::H,
+    ),
 ];
 
 /// A text annotation being typed; `pos` is in image pixels.
@@ -267,8 +273,11 @@ impl Editor {
     fn toolbar(&mut self, ui: &mut egui::Ui) -> Option<Event> {
         let mut event = None;
         ui.horizontal_wrapped(|ui| {
-            for (tool, label, _) in TOOLS {
-                ui.selectable_value(&mut self.tool, tool, label);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (tool, icon, tip, _) in TOOLS {
+                if icons::button(ui, icon, self.tool == tool, tip).clicked() {
+                    self.tool = tool;
+                }
             }
             ui.separator();
             for (i, c) in PALETTE.iter().enumerate() {
@@ -291,25 +300,38 @@ impl Editor {
                 }
             }
             ui.separator();
-            for (i, label) in ["S", "M", "L"].into_iter().enumerate() {
-                ui.selectable_value(&mut self.style.width, i, label);
+            for (i, tip) in ["Thin", "Medium", "Thick"].into_iter().enumerate() {
+                if icons::button(ui, Icon::Width(i), self.style.width == i, tip).clicked() {
+                    self.style.width = i;
+                }
             }
             ui.separator();
-            if ui.button("Undo").clicked() {
+            if icons::button(ui, Icon::Undo, false, "Undo (Cmd+Z)").clicked() {
                 self.annotations.pop();
             }
             ui.separator();
-            if ui.button("Copy").clicked() {
-                event = Some(Event::Copy);
+            for (icon, tip, ev) in [
+                (Icon::Copy, "Copy (Enter / Cmd+C)", Event::Copy),
+                (Icon::Save, "Save (Cmd+S)", Event::Save),
+                (Icon::Pin, "Pin (Cmd+P)", Event::Pin),
+                (Icon::Back, "Back (Esc)", Event::Cancel),
+            ] {
+                if icons::button(ui, icon, false, tip).clicked() {
+                    event = Some(ev);
+                }
             }
-            if ui.button("Save").clicked() {
-                event = Some(Event::Save);
-            }
-            if ui.button("Pin").clicked() {
-                event = Some(Event::Pin);
-            }
-            if ui.button("Cancel").clicked() {
-                event = Some(Event::Cancel);
+            // The rest of the toolbar row moves the (borderless) window.
+            let mut rest = ui.available_rect_before_wrap();
+            rest.max.y = rest.min.y + 30.0;
+            if rest.width() >= 24.0 {
+                let handle = ui.allocate_rect(rest, egui::Sense::click_and_drag());
+                icons::grip(ui.painter(), rest.center());
+                if handle.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                }
+                if handle.drag_started() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
             }
         });
         event
@@ -489,8 +511,8 @@ impl Editor {
                     } else {
                         TOOLS
                             .iter()
-                            .find(|(_, _, k)| i.key_pressed(*k))
-                            .map(|(t, _, _)| *t)
+                            .find(|(_, _, _, k)| i.key_pressed(*k))
+                            .map(|(t, _, _, _)| *t)
                     },
                 )
             });
@@ -515,7 +537,7 @@ impl Editor {
         painter.text(
             avail.center_bottom() - egui::vec2(0.0, 8.0),
             egui::Align2::CENTER_BOTTOM,
-            "A R T P H tools · Cmd+Z undo · Enter/Cmd+C copy · Cmd+S save · Cmd+P pin · Esc cancel",
+            "A R T P H tools · Cmd+Z undo · Enter/Cmd+C copy · Cmd+S save · Cmd+P pin · Esc back",
             egui::FontId::proportional(13.0),
             egui::Color32::from_gray(200),
         );

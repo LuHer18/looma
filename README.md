@@ -6,6 +6,7 @@ for macOS and Linux (X11 and Wayland).
 - Capture a region or the whole screen → clipboard or PNG
 - Annotate: arrows, rectangles, text, pixelate, highlighter
 - Pin a capture in a floating always-on-top window
+- Preview card after each region capture: edit, copy, save, OCR, pin
 - Tray icon + global hotkey
 
 ## Why it stays light
@@ -17,6 +18,7 @@ not capturing:
 |---|---|---|
 | `looma daemon` | always (tray + hotkey) | no |
 | `looma capture` | one capture: overlay + editor | yes, then exits |
+| `looma preview` | while the preview card is open | yes |
 | `looma pin` | while a pin is open | yes |
 | `looma clip` | Linux only, until something else is copied | no |
 
@@ -27,6 +29,7 @@ RSS also counts shared system frameworks.
 | | CPU when idle | phys_footprint | RSS |
 |---|---|---|---|
 | Daemon, idle | 0% (0.00 s CPU over 30 s) | 12 MB | 72 MB |
+| Preview card | 0% | 54 MB | — |
 | Pin 1200×900 | 0% | 69 MB | — |
 | Pin full screen (scaled to 90% of the screen) | 0% | 226 MB | — |
 | `capture --save` (headless, full screen) | 0.56 s total | — | 79 MB peak |
@@ -60,6 +63,7 @@ looma daemon               # tray icon + global hotkey (run this at login)
 looma capture              # interactive capture right now
 looma capture --save f.png # full screen straight to a file, no UI
 looma pin f.png            # pin an image (or `looma pin -` to read stdin)
+looma preview f.png        # open the preview card for an image
 ```
 
 Global hotkey: **Cmd+Shift+2** on macOS, **Ctrl+Shift+2** on Linux X11. On
@@ -67,21 +71,52 @@ Wayland, see below.
 
 ### In the capture overlay
 
+Drag a region and release the mouse: the region is copied to the clipboard and
+the preview card opens. Without dragging, keys act on the whole screen:
+
 | Key | Action |
 |---|---|
-| drag | select a region (no selection = whole screen) |
-| E | open the annotation editor for the selection |
-| Enter / Cmd+C | copy to the clipboard |
-| Cmd+S | save to `~/Pictures/looma/looma-YYYY-MM-DD_HH-MM-SS.png` |
-| Cmd+P | pin the selection |
+| Enter / Cmd+C | copy the whole screen |
+| Cmd+S | save the whole screen to `~/Pictures/looma/looma-YYYY-MM-DD_HH-MM-SS.png` |
 | Esc | cancel |
 
 On Linux, Cmd means Ctrl.
 
+### Preview card
+
+A floating card in the bottom-left corner. It does not take focus from the app
+you are in, so you can paste the capture right away. On macOS the card closes
+by itself once you paste the capture somewhere with Cmd+V or Ctrl+V (as in
+Claude Code in a terminal). Pasting from a menu does not close it. Otherwise it stays until you
+close it. Drag it anywhere.
+
+Starting a new capture closes an open card first (pins stay). The card's
+capture stays on the clipboard.
+
+Clipboard managers (Raycast, Maccy, …) do not record the capture while the card
+is open. That way their automatic read does not count as a paste. They get it
+when the card closes.
+
+| Button | Key | Action |
+|---|---|---|
+| ✕ | Esc | close |
+| pencil | E | open the annotation editor (Esc goes back to the card) |
+| copy | Cmd+C | copy again and close |
+| floppy | Cmd+S | save to `~/Pictures/looma/` and close |
+| [a] | O | recognize the text (OCR) and copy it |
+| pin | Cmd+P | pin the capture and close |
+
+The keys work once the card has focus (click it).
+
+OCR uses Apple's Vision framework on macOS (built in; the first run takes a few
+seconds while macOS loads the model). On Linux it runs `tesseract`
+(`sudo apt install tesseract-ocr`).
+
 ### In the editor
 
 A arrow · R rectangle · T text · P pixelate · H highlighter · Cmd+Z undo.
-Enter, Cmd+C, Cmd+S, Cmd+P and Esc work as in the overlay.
+Enter/Cmd+C copy, Cmd+S saves and Cmd+P pins the annotated image. Esc returns
+to the card.
 
 ### Pin window
 
@@ -122,4 +157,4 @@ it out of the box.
 The MVP works on macOS. The Linux code paths compile only on Linux, so they have
 not been built or tested yet.
 
-Not done yet: OCR, color picker, pixel ruler.
+Not done yet: color picker, pixel ruler.

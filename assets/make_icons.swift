@@ -55,10 +55,19 @@ let app = render(256) { s in
     corner(CGPoint(x: r.maxX - s * 0.2, y: r.maxY - s * 0.2), arm: s * 0.13, width: s * 0.055).stroke()
 }
 
+/// How much of the 18 pt menu bar slot the mark fills (1 = edge to edge).
+let trayScale: CGFloat = 0.72
+
 let tray = render(36) { s in
+    // Draw the mark in a box shrunk around the centre so it sits at the same
+    // optical size as the system's menu bar icons.
+    let t = NSAffineTransform()
+    t.translateX(by: s * (1 - trayScale) / 2, yBy: s * (1 - trayScale) / 2)
+    t.scale(by: trayScale)
+    t.concat()
     NSColor.black.setStroke()
-    lPath(CGRect(x: s * 0.2, y: s * 0.16, width: s * 0.42, height: s * 0.56), width: s * 0.15).stroke()
-    corner(CGPoint(x: s - s * 0.14, y: s - s * 0.12), arm: s * 0.26, width: s * 0.09).stroke()
+    lPath(CGRect(x: s * 0.2, y: s * 0.16, width: s * 0.42, height: s * 0.56), width: s * 0.17).stroke()
+    corner(CGPoint(x: s - s * 0.14, y: s - s * 0.12), arm: s * 0.26, width: s * 0.11).stroke()
 }
 
 try! app.write(to: URL(fileURLWithPath: "assets/icon.png"))

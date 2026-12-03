@@ -7,7 +7,11 @@
 //!
 //! Some apps read the clipboard in the background (Claude Code in a terminal
 //! does, to show an "image in clipboard" hint), which also asks for the
-//! bytes. A request only counts as a paste when Cmd is held (Cmd+V). After a
+//! bytes. A request only counts as a paste when it follows a paste shortcut:
+//! Cmd or Ctrl is held, or within the last second a key went down *and* a
+//! modifier changed (terminals such as Claude Code in Ghostty paste images
+//! with Ctrl+V and read the clipboard a moment later, after Ctrl may be
+//! released; plain typing changes no modifier). After a
 //! background read the data is cached by the pasteboard server, so the
 //! promise is written again a little later (a few times at most) to still
 //! catch the real paste.
@@ -36,7 +40,7 @@ use objc2_foundation::{NSArray, NSData, NSString};
 struct Ivars {
     png: Retained<NSData>,
     pasted: Cell<bool>,
-    /// When a background read (no Cmd held) consumed the promise.
+    /// When a background read (no paste key press) consumed the promise.
     read_at: Cell<Option<Instant>>,
     on_request: Box<dyn Fn()>,
     since: Instant,
@@ -67,15 +71,15 @@ define_class!(
                 .and_then(|a| a.localizedName())
                 .map(|n| n.to_string())
                 .unwrap_or_default();
-            let cmd = NSEvent::modifierFlags_class().contains(NSEventModifierFlags::Command);
+            let cmd = is_paste_gesture();
             eprintln!(
                 "looma preview: clipboard data requested ({}) after {} ms; frontmost: {front}; {}",
                 r#type,
                 ivars.since.elapsed().as_millis(),
                 if cmd {
-                    "Cmd held: paste"
+                    "after a key press: paste"
                 } else {
-                    "no Cmd: background read"
+                    "no key press: background read"
                 }
             );
             let (png, tiff) = encodings(&ivars.png);
@@ -92,6 +96,30 @@ define_class!(
         }
     }
 );
+
+/// How recent a key press must be for a clipboard read to count as a paste.
+const PASTE_KEY_WINDOW: f64 = 1.0;
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
+}
+
+/// Whether the user is pasting right now: Cmd or Ctrl held, or within
+/// `PASTE_KEY_WINDOW` both a key press and a modifier change (a just-released
+/// Ctrl+V). Needs no permission.
+fn is_paste_gesture() -> bool {
+    const COMBINED_SESSION_STATE: i32 = 0;
+    const KEY_DOWN: u32 = 10;
+    const FLAGS_CHANGED: u32 = 12;
+    let mods = NSEvent::modifierFlags_class();
+    if mods.intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Control) {
+        return true;
+    }
+    // SAFETY: plain queries of the window server's input timing.
+    let since = |ty| unsafe { CGEventSourceSecondsSinceLastEventType(COMBINED_SESSION_STATE, ty) };
+    since(KEY_DOWN) < PASTE_KEY_WINDOW && since(FLAGS_CHANGED) < PASTE_KEY_WINDOW
+}
 
 /// The PNG bytes and, if AppKit can convert them, a TIFF copy (older apps
 /// only read TIFF).

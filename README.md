@@ -86,7 +86,8 @@ On Linux, Cmd means Ctrl.
 
 A floating card in the bottom-left corner. It does not take focus from the app
 you are in, so you can paste the capture right away. On macOS the card closes
-by itself once you paste the capture somewhere. Otherwise it stays until you
+by itself once you paste the capture somewhere with Cmd+V or Ctrl+V (as in
+Claude Code in a terminal). Pasting from a menu does not close it. Otherwise it stays until you
 close it. Drag it anywhere.
 
 Clipboard managers (Raycast, Maccy, …) do not record the capture while the card

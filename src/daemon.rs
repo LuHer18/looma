@@ -30,6 +30,9 @@ enum UserEvent {
     Capture(Action),
     /// Open the settings window.
     Settings,
+    /// Turn "Open at Login" on or off (macOS).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    ToggleLogin,
     /// Unregister the hotkeys (settings is recording a shortcut).
     Pause,
     /// Re-read the config and register its hotkeys.
@@ -313,6 +316,7 @@ struct MacTray {
     _icon: tray_icon::TrayIcon,
     region: tray_icon::menu::MenuItem,
     full: tray_icon::menu::MenuItem,
+    login: tray_icon::menu::CheckMenuItem,
 }
 
 impl App {
@@ -353,12 +357,13 @@ impl App {
 
     #[cfg(target_os = "macos")]
     fn build_tray(&mut self) -> Result<(), String> {
-        use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+        use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
         use tray_icon::{Icon, TrayIconBuilder};
 
         let region = MenuItem::new("Capture Region", true, None);
         let full = MenuItem::new("Capture Full Screen", true, None);
         let settings = MenuItem::new("Settings…", true, None);
+        let login = CheckMenuItem::new("Open at Login", true, crate::login::enabled(), None);
         let quit = MenuItem::new("Quit looma", true, None);
         let menu = Menu::new();
         menu.append_items(&[
@@ -366,6 +371,7 @@ impl App {
             &full,
             &PredefinedMenuItem::separator(),
             &settings,
+            &login,
             &PredefinedMenuItem::separator(),
             &quit,
         ])
@@ -375,6 +381,7 @@ impl App {
             (region.id().clone(), UserEvent::Capture(Action::Region)),
             (full.id().clone(), UserEvent::Capture(Action::Full)),
             (settings.id().clone(), UserEvent::Settings),
+            (login.id().clone(), UserEvent::ToggleLogin),
             (quit.id().clone(), UserEvent::Quit),
         ];
         let proxy = self.proxy.clone();
@@ -396,6 +403,7 @@ impl App {
             _icon: tray,
             region,
             full,
+            login,
         });
         self.label_menu(&config::load().bindings());
         Ok(())
@@ -428,6 +436,17 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Reload => self.reload(),
+            UserEvent::ToggleLogin => {
+                #[cfg(target_os = "macos")]
+                if let Some(tray) = &self.tray {
+                    // The menu already flipped the check mark.
+                    let on = tray.login.is_checked();
+                    if let Err(e) = crate::login::set(on) {
+                        eprintln!("looma daemon: {e}");
+                        tray.login.set_checked(crate::login::enabled());
+                    }
+                }
+            }
             UserEvent::Quit => event_loop.exit(),
         }
     }
@@ -444,7 +463,20 @@ impl Drop for PidFile {
     }
 }
 
+/// PID of a looma daemon that is already running, if any.
+fn running_daemon() -> Option<i32> {
+    let pid = std::fs::read_to_string(pid_path())
+        .ok()?
+        .trim()
+        .parse::<i32>()
+        .ok()?;
+    (pid != std::process::id() as i32 && crate::cards::is_looma(pid)).then_some(pid)
+}
+
 pub fn run() -> Result<(), String> {
+    if let Some(pid) = running_daemon() {
+        return Err(format!("looma is already running (pid {pid})"));
+    }
     let signals = block_signals();
     let mut builder = EventLoop::<UserEvent>::with_user_event();
     #[cfg(target_os = "macos")]

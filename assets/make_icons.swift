@@ -1,4 +1,5 @@
 // Draws looma's icons. Run from the repo root: `swift assets/make_icons.swift`
+// (`--iconset DIR` instead writes the macOS .iconset sizes, for .icns)
 //   assets/icon.png  app / Dock icon (256 px): white "L" crop corner and a lime
 //                    accent corner on graphite
 //   assets/tray.png  menu bar template (36 px = 18 pt @2x): the same mark in
@@ -40,7 +41,7 @@ func render(_ px: Int, _ draw: (CGFloat) -> Void) -> Data {
     return rep.representation(using: .png, properties: [:])!
 }
 
-let app = render(256) { s in
+func drawApp(_ s: CGFloat) {
     let r = CGRect(x: s * 0.1, y: s * 0.1, width: s * 0.8, height: s * 0.8)
     let shape = NSBezierPath(roundedRect: r, xRadius: r.width * 0.225, yRadius: r.width * 0.225)
     NSGradient(colors: [rgb(55, 55, 62), rgb(20, 20, 24)])!.draw(in: shape, angle: -60)
@@ -54,6 +55,20 @@ let app = render(256) { s in
     rgb(190, 242, 100).setStroke()
     corner(CGPoint(x: r.maxX - s * 0.2, y: r.maxY - s * 0.2), arm: s * 0.13, width: s * 0.055).stroke()
 }
+
+let args = CommandLine.arguments
+if let i = args.firstIndex(of: "--iconset"), i + 1 < args.count {
+    let dir = URL(fileURLWithPath: args[i + 1])
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    for pt in [16, 32, 128, 256, 512] {
+        try! render(pt, drawApp).write(to: dir.appendingPathComponent("icon_\(pt)x\(pt).png"))
+        try! render(pt * 2, drawApp).write(to: dir.appendingPathComponent("icon_\(pt)x\(pt)@2x.png"))
+    }
+    print("wrote \(dir.path)")
+    exit(0)
+}
+
+let app = render(256, drawApp)
 
 /// How much of the 18 pt menu bar slot the mark fills (1 = edge to edge).
 let trayScale: CGFloat = 0.72

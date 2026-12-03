@@ -61,13 +61,49 @@ sudo apt install build-essential pkg-config clang libclang-dev \
 ```sh
 looma daemon               # tray icon + global hotkey (run this at login)
 looma capture              # interactive capture right now
+looma capture --full       # full screen to the preview card
+looma capture --choose     # overlay with the region / full-screen bar
 looma capture --save f.png # full screen straight to a file, no UI
 looma pin f.png            # pin an image (or `looma pin -` to read stdin)
 looma preview f.png        # open the preview card for an image
 ```
 
-Global hotkey: **Cmd+Shift+2** on macOS, **Ctrl+Shift+2** on Linux X11. On
-Wayland, see below.
+Global hotkeys (Ctrl instead of Cmd on Linux X11; on Wayland, see below):
+
+| Key | Action |
+|---|---|
+| Cmd+Shift+2 | capture a region |
+| Cmd+Shift+1 | capture the full screen (straight to the preview card) |
+| Print Screen | choose: a bar offers Region (drag) or Full Screen (click or F) |
+
+Mac keyboards have no Print Screen key. On a PC keyboard plugged into a Mac it
+arrives as F13; looma listens for both. On Linux, GNOME and KDE usually grab
+Print Screen themselves. If looma can't register it, the daemon logs a warning;
+free the key in your desktop's settings.
+
+The tray menu offers Capture Region, Capture Full Screen, Settings… and Quit.
+
+### Changing the shortcuts
+
+Open **Settings…** from the tray menu (or run `looma settings`). Click **+ Add**
+next to an action, press the new shortcut, then **Save**. The daemon picks up
+the change right away. While you record a shortcut, the daemon's hotkeys are
+paused, so pressing a current one records it instead of starting a capture.
+Each action can have several shortcuts, or none.
+
+They are stored in `~/.config/looma/config.toml`, which you can also edit by
+hand (then send the daemon `SIGHUP`, or open and save Settings):
+
+```toml
+[hotkeys]
+region = ["Cmd+Shift+2"]
+full = ["Cmd+Shift+1"]
+choose = ["PrintScreen", "F13"]
+```
+
+Shortcuts are `Cmd`/`Ctrl`/`Alt`/`Shift` plus a key (`2`, `A`, `F13`,
+`PrintScreen`, …). A key without modifiers is only accepted for function keys
+and Print Screen.
 
 ### In the capture overlay
 

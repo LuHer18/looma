@@ -49,7 +49,10 @@ impl Outcome {
 }
 
 /// Show the overlay for `shot` and block until the user decides.
-pub fn run(shot: &MonitorShot) -> Result<Outcome, String> {
+/// Show the overlay for `shot` and block until the user decides. With
+/// `choose`, a bar at the top offers region or full-screen capture (the
+/// Print Screen key).
+pub fn run(shot: &MonitorShot, choose: bool) -> Result<Outcome, String> {
     let (w, h) = shot.image.dimensions();
     let scale = if shot.scale > 0.0 { shot.scale } else { 1.0 };
     let logical = egui::vec2(w as f32 / scale, h as f32 / scale);
@@ -83,6 +86,7 @@ pub fn run(shot: &MonitorShot) -> Result<Outcome, String> {
                 image_size: [w, h],
                 drag_start: None,
                 selection: None,
+                choose,
                 result: out,
                 focus: focus_app,
             }))
@@ -100,6 +104,8 @@ struct Overlay {
     image_size: [u32; 2],
     drag_start: Option<egui::Pos2>,
     selection: Option<egui::Rect>,
+    /// Show the region / full-screen chooser bar.
+    choose: bool,
     result: std::rc::Rc<std::cell::RefCell<Outcome>>,
     focus: std::rc::Rc<platform::FocusGuard>,
 }
@@ -196,10 +202,18 @@ impl eframe::App for Overlay {
         painter.text(
             view.center_bottom() - egui::vec2(0.0, 24.0),
             egui::Align2::CENTER_BOTTOM,
-            "Drag to select a region · Enter/Cmd+C copy screen · Cmd+S save screen · Esc cancel",
+            if self.choose {
+                "Drag to select a region · F full screen · Esc cancel"
+            } else {
+                "Drag to select a region · Enter/Cmd+C copy screen · Cmd+S save screen · Esc cancel"
+            },
             egui::FontId::proportional(14.0),
             egui::Color32::WHITE,
         );
+
+        if self.choose && self.drag_start.is_none() && self.chooser(ui, view) {
+            return;
+        }
 
         let (copy, save, cancel) = ctx.input(|i| {
             let cmd = i.modifiers.command;
@@ -218,6 +232,77 @@ impl eframe::App for Overlay {
         } else if copy {
             self.finish(&ctx, Self::plain(Action::Copy, self.pixel_rect(view)));
         }
+    }
+}
+
+impl Overlay {
+    /// The region / full-screen bar at the top. Returns true when the user
+    /// picked full screen (the overlay is finishing).
+    fn chooser(&mut self, ui: &mut egui::Ui, view: egui::Rect) -> bool {
+        use crate::icons::{self, Icon};
+        let ctx = ui.ctx().clone();
+        let options = [
+            (Icon::Region, "Region", "Drag to select a region"),
+            (
+                Icon::FullScreen,
+                "Full Screen",
+                "Capture the whole screen (F)",
+            ),
+        ];
+        let size = egui::vec2(150.0, 40.0);
+        let bar = egui::Rect::from_center_size(
+            egui::pos2(view.center().x, view.top() + 48.0),
+            egui::vec2(size.x * 2.0 + 12.0, size.y + 12.0),
+        );
+        let painter = ui.painter();
+        painter.rect(
+            bar,
+            12,
+            egui::Color32::from_rgba_unmultiplied(36, 36, 39, 245),
+            egui::Stroke::new(1.0, egui::Color32::from_gray(72)),
+            egui::StrokeKind::Inside,
+        );
+        let mut full = ctx.input(|i| !i.modifiers.command && i.key_pressed(egui::Key::F));
+        for (n, (icon, label, tip)) in options.into_iter().enumerate() {
+            let r =
+                egui::Rect::from_min_size(bar.min + egui::vec2(6.0 + n as f32 * size.x, 6.0), size);
+            let resp = ui
+                .interact(r, egui::Id::unique(label), egui::Sense::click())
+                .on_hover_text(tip);
+            if resp.hovered() {
+                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let selected = icon == Icon::Region;
+            let bg = if selected {
+                icons::SELECTED
+            } else if resp.hovered() {
+                icons::HOVER
+            } else {
+                egui::Color32::TRANSPARENT
+            };
+            painter.rect_filled(r, 8, bg);
+            icons::draw(
+                painter,
+                icon,
+                r.left_center() + egui::vec2(22.0, 0.0),
+                icons::ICON,
+                bg,
+            );
+            painter.text(
+                r.left_center() + egui::vec2(42.0, 0.0),
+                egui::Align2::LEFT_CENTER,
+                label,
+                egui::FontId::proportional(14.0),
+                icons::ICON,
+            );
+            if resp.clicked() && icon == Icon::FullScreen {
+                full = true;
+            }
+        }
+        if full {
+            self.finish(&ctx, Self::plain(Action::Preview, self.pixel_rect(view)));
+        }
+        full
     }
 }
 

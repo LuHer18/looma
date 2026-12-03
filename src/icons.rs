@@ -23,6 +23,10 @@ pub enum Icon {
     Highlight,
     Undo,
     Back,
+    /// Dashed selection rectangle (region capture).
+    Region,
+    /// Corner brackets around a filled screen (full-screen capture).
+    FullScreen,
     /// Stroke width preset 0 (thin) to 2 (thick).
     Width(usize),
 }
@@ -185,6 +189,39 @@ pub fn draw(p: &egui::Painter, icon: Icon, c: Pos2, color: Color32, fill: Color3
         Icon::Back => {
             line(p, c + vec2(7.0, 0.0), c + vec2(-5.0, 0.0), color);
             head(p, c + vec2(-7.5, 0.0), vec2(-1.0, 0.0), 6.0, color);
+        }
+        Icon::Region => {
+            let r = Rect::from_center_size(c, vec2(18.0, 13.0));
+            let dash = 3.0;
+            for (a, b) in [
+                (r.left_top(), r.right_top()),
+                (r.right_top(), r.right_bottom()),
+                (r.right_bottom(), r.left_bottom()),
+                (r.left_bottom(), r.left_top()),
+            ] {
+                let len = (b - a).length();
+                let dir = (b - a) / len;
+                let mut t = 0.0;
+                while t < len {
+                    let end = (t + dash).min(len);
+                    line(p, a + dir * t, a + dir * end, color);
+                    t += dash * 2.0;
+                }
+            }
+        }
+        Icon::FullScreen => {
+            let r = Rect::from_center_size(c, vec2(19.0, 15.0));
+            let arm = 5.0;
+            for (corner, dx, dy) in [
+                (r.left_top(), 1.0, 1.0),
+                (r.right_top(), -1.0, 1.0),
+                (r.left_bottom(), 1.0, -1.0),
+                (r.right_bottom(), -1.0, -1.0),
+            ] {
+                line(p, corner, corner + vec2(arm * dx, 0.0), color);
+                line(p, corner, corner + vec2(0.0, arm * dy), color);
+            }
+            p.rect_filled(r.shrink2(vec2(5.0, 4.5)), 1, color.gamma_multiply(0.7));
         }
         Icon::Width(i) => {
             let w = [1.5, 3.0, 5.0][i.min(2)];

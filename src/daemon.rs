@@ -1,37 +1,94 @@
 //! `looma daemon`: resident trigger process (S7) with no egui/GL context (S3).
 //!
-//! A winit event loop that never creates a window waits for a global hotkey
+//! A winit event loop that never creates a window waits for global hotkeys
 //! and tray menu clicks (macOS menu bar, Linux StatusNotifierItem) and spawns
 //! `looma capture` as a child process, one at a time. All GPU work lives in
 //! that short-lived child.
 //!
-//! Wayland forbids global key grabs, so there the hotkey is not registered:
+//! Shortcuts come from the config file (`config.rs`). `looma settings` sends
+//! SIGUSR1 while it records a shortcut (hotkeys paused, so pressing the old
+//! one does not start a capture) and SIGHUP when done (config reloaded).
+//!
+//! Wayland forbids global key grabs, so there no hotkey is registered:
 //! bind `looma capture` to a shortcut in the desktop settings instead.
 
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
 
-use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::window::WindowId;
 
-/// Events forwarded into the winit loop from the hotkey / tray callbacks.
+use crate::config::{self, Action};
+
+/// Events forwarded into the winit loop from hotkey, tray and signal callbacks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UserEvent {
-    Capture,
+    Capture(Action),
+    /// Open the settings window.
+    Settings,
+    /// Unregister the hotkeys (settings is recording a shortcut).
+    Pause,
+    /// Re-read the config and register its hotkeys.
+    Reload,
     Quit,
 }
 
-/// Global hotkey definition: Cmd+Shift+2 on macOS, Ctrl+Shift+2 elsewhere.
-fn hotkey_spec() -> (Modifiers, Code) {
-    let primary = if cfg!(target_os = "macos") {
-        Modifiers::META
-    } else {
-        Modifiers::CONTROL
+/// File holding the running daemon's PID, for `signal`.
+fn pid_path() -> std::path::PathBuf {
+    crate::cards::runtime_path("daemon.pid")
+}
+
+/// Send `sig` to the running daemon; false when none is running.
+pub fn signal(sig: i32) -> bool {
+    let Some(pid) = std::fs::read_to_string(pid_path())
+        .ok()
+        .and_then(|s| s.trim().parse::<i32>().ok())
+    else {
+        return false;
     };
-    (primary | Modifiers::SHIFT, Code::Digit2)
+    // SAFETY: plain kill(2) on a PID verified to be a looma process.
+    crate::cards::is_looma(pid) && unsafe { libc::kill(pid, sig) } == 0
+}
+
+/// Block SIGHUP / SIGUSR1 in this thread and every thread created after it,
+/// so they are only received by `watch_signals` (otherwise their default
+/// action would kill the daemon). Must run before anything spawns threads,
+/// including the event loop.
+fn block_signals() -> libc::sigset_t {
+    // SAFETY: sigset manipulation on a local set.
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, libc::SIGHUP);
+        libc::sigaddset(&mut set, libc::SIGUSR1);
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        set
+    }
+}
+
+/// Turn the blocked SIGHUP / SIGUSR1 into loop events.
+fn watch_signals(set: libc::sigset_t, proxy: EventLoopProxy<UserEvent>) {
+    std::thread::spawn(move || {
+        loop {
+            let mut sig = 0;
+            // SAFETY: waits for one of the blocked signals.
+            if unsafe { libc::sigwait(&set, &mut sig) } != 0 {
+                return;
+            }
+            let ev = if sig == libc::SIGUSR1 {
+                UserEvent::Pause
+            } else {
+                UserEvent::Reload
+            };
+            if proxy.send_event(ev).is_err() {
+                return;
+            }
+        }
+    });
 }
 
 /// Whether a global hotkey can be grabbed: not inside a Linux Wayland session
@@ -76,17 +133,25 @@ impl<C: Running> Gate<C> {
     }
 }
 
-/// Spawn `<current exe> capture` with all stdio detached.
-fn spawn_capture() -> Result<Child, String> {
+/// Spawn `<current exe> <args>` with stdin/stdout detached.
+fn spawn_looma(args: &[&str]) -> Result<Child, String> {
     let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
     Command::new(exe)
-        .arg("capture")
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         // Keep children's warnings and errors in the daemon's stderr/log.
         .stderr(Stdio::inherit())
         .spawn()
-        .map_err(|e| format!("spawning capture: {e}"))
+        .map_err(|e| format!("spawning looma {}: {e}", args.join(" ")))
+}
+
+fn capture_args(action: Action) -> &'static [&'static str] {
+    match action {
+        Action::Region => &["capture"],
+        Action::Full => &["capture", "--full"],
+        Action::Choose => &["capture", "--choose"],
+    }
 }
 
 /// Pixel size of the (square) tray icon.
@@ -124,8 +189,8 @@ fn argb_light(rgba: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// Linux tray (StatusNotifierItem over D-Bus): click or "Capture" starts a
-/// capture, "Quit looma" stops the daemon.
+/// Linux tray (StatusNotifierItem over D-Bus): a click starts a region
+/// capture; the menu offers region, full screen and quit.
 #[cfg(target_os = "linux")]
 struct LinuxTray(EventLoopProxy<UserEvent>);
 
@@ -146,7 +211,7 @@ impl ksni::Tray for LinuxTray {
         }]
     }
     fn activate(&mut self, _x: i32, _y: i32) {
-        let _ = self.0.send_event(UserEvent::Capture);
+        let _ = self.0.send_event(UserEvent::Capture(Action::Region));
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::StandardItem;
@@ -161,7 +226,10 @@ impl ksni::Tray for LinuxTray {
             .into()
         };
         vec![
-            item("Capture", UserEvent::Capture),
+            item("Capture Region", UserEvent::Capture(Action::Region)),
+            item("Capture Full Screen", UserEvent::Capture(Action::Full)),
+            ksni::MenuItem::Separator,
+            item("Settings…", UserEvent::Settings),
             ksni::MenuItem::Separator,
             item("Quit looma", UserEvent::Quit),
         ]
@@ -176,23 +244,120 @@ fn spawn_linux_tray(
     LinuxTray(proxy).spawn().map_err(|e| format!("tray: {e}"))
 }
 
+/// The registered global hotkeys and which action each one triggers.
+struct Hotkeys {
+    manager: GlobalHotKeyManager,
+    registered: Vec<HotKey>,
+    /// Shared with the hotkey event handler.
+    bound: Arc<Mutex<Vec<(u32, Action)>>>,
+}
+
+impl Hotkeys {
+    fn new(proxy: EventLoopProxy<UserEvent>) -> Result<Self, String> {
+        let manager = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
+        let bound: Arc<Mutex<Vec<(u32, Action)>>> = Arc::default();
+        let lookup = bound.clone();
+        GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
+            if e.state != HotKeyState::Pressed {
+                return;
+            }
+            let hit = lookup
+                .lock()
+                .ok()
+                .and_then(|b| b.iter().find(|(id, _)| *id == e.id).map(|&(_, a)| a));
+            if let Some(action) = hit {
+                let _ = proxy.send_event(UserEvent::Capture(action));
+            }
+        }));
+        Ok(Self {
+            manager,
+            registered: Vec::new(),
+            bound,
+        })
+    }
+
+    fn clear(&mut self) {
+        for hk in self.registered.drain(..) {
+            let _ = self.manager.unregister(hk);
+        }
+        if let Ok(mut b) = self.bound.lock() {
+            b.clear();
+        }
+    }
+
+    /// Register `bindings`, replacing the current ones. Keys another app
+    /// already owns are skipped with a warning.
+    fn apply(&mut self, bindings: &[(HotKey, Action)]) {
+        self.clear();
+        let mut bound = Vec::new();
+        for &(hk, action) in bindings {
+            match self.manager.register(hk) {
+                Ok(()) => {
+                    self.registered.push(hk);
+                    bound.push((hk.id(), action));
+                }
+                Err(e) => eprintln!(
+                    "looma daemon: warning: shortcut {} unavailable: {e}",
+                    config::display(&hk)
+                ),
+            }
+        }
+        if let Ok(mut b) = self.bound.lock() {
+            *b = bound;
+        }
+    }
+}
+
 struct App {
     gate: Gate<Child>,
+    hotkeys: Option<Hotkeys>,
     #[cfg(target_os = "macos")]
     proxy: EventLoopProxy<UserEvent>,
     #[cfg(target_os = "macos")]
-    tray: Option<tray_icon::TrayIcon>,
+    tray: Option<MacTray>,
+}
+
+#[cfg(target_os = "macos")]
+struct MacTray {
+    _icon: tray_icon::TrayIcon,
+    region: tray_icon::menu::MenuItem,
+    full: tray_icon::menu::MenuItem,
 }
 
 impl App {
-    fn trigger_capture(&mut self) {
+    fn trigger_capture(&mut self, action: Action) {
         if !self.gate.ready() {
             return;
         }
-        match spawn_capture() {
+        match spawn_looma(capture_args(action)) {
             Ok(child) => self.gate.set(child),
             Err(e) => eprintln!("looma daemon: {e}"),
         }
+    }
+
+    fn reload(&mut self) {
+        let cfg = config::load();
+        let bindings = cfg.bindings();
+        if let Some(h) = &mut self.hotkeys {
+            h.apply(&bindings);
+        }
+        #[cfg(target_os = "macos")]
+        self.label_menu(&bindings);
+    }
+
+    /// Show each action's first shortcut next to its tray menu item.
+    #[cfg(target_os = "macos")]
+    fn label_menu(&self, bindings: &[(HotKey, Action)]) {
+        use tray_icon::menu::accelerator::Accelerator;
+        let Some(tray) = &self.tray else { return };
+        let accel = |action| {
+            bindings
+                .iter()
+                .find(|(_, a)| *a == action)
+                .map(|(hk, _)| Accelerator::new(hk.mods, hk.key))
+        };
+        let _ = tray.region.set_accelerator(accel(Action::Region));
+        let _ = tray.full.set_accelerator(accel(Action::Full));
     }
 
     #[cfg(target_os = "macos")]
@@ -200,23 +365,32 @@ impl App {
         use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
         use tray_icon::{Icon, TrayIconBuilder};
 
-        let capture = MenuItem::new("Capture", true, None);
+        let region = MenuItem::new("Capture Region", true, None);
+        let full = MenuItem::new("Capture Full Screen", true, None);
+        let settings = MenuItem::new("Settings…", true, None);
         let quit = MenuItem::new("Quit looma", true, None);
         let menu = Menu::new();
-        menu.append_items(&[&capture, &PredefinedMenuItem::separator(), &quit])
-            .map_err(|e| format!("tray menu: {e}"))?;
+        menu.append_items(&[
+            &region,
+            &full,
+            &PredefinedMenuItem::separator(),
+            &settings,
+            &PredefinedMenuItem::separator(),
+            &quit,
+        ])
+        .map_err(|e| format!("tray menu: {e}"))?;
 
-        let (capture_id, quit_id) = (capture.id().clone(), quit.id().clone());
+        let ids = [
+            (region.id().clone(), UserEvent::Capture(Action::Region)),
+            (full.id().clone(), UserEvent::Capture(Action::Full)),
+            (settings.id().clone(), UserEvent::Settings),
+            (quit.id().clone(), UserEvent::Quit),
+        ];
         let proxy = self.proxy.clone();
-        MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
-            let ev = if e.id == capture_id {
-                UserEvent::Capture
-            } else if e.id == quit_id {
-                UserEvent::Quit
-            } else {
-                return;
-            };
-            let _ = proxy.send_event(ev);
+        MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
+            if let Some((_, ev)) = ids.iter().find(|(id, _)| *id == e.id) {
+                let _ = proxy.send_event(*ev);
+            }
         })));
 
         let icon = Icon::from_rgba(icon_rgba(), ICON_SIZE, ICON_SIZE)
@@ -227,7 +401,12 @@ impl App {
             .with_tooltip("looma")
             .build()
             .map_err(|e| format!("tray: {e}"))?;
-        self.tray = Some(tray);
+        self.tray = Some(MacTray {
+            _icon: tray,
+            region,
+            full,
+        });
+        self.label_menu(&config::load().bindings());
         Ok(())
     }
 }
@@ -246,7 +425,18 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
-            UserEvent::Capture => self.trigger_capture(),
+            UserEvent::Capture(action) => self.trigger_capture(action),
+            UserEvent::Settings => {
+                if let Err(e) = spawn_looma(&["settings"]) {
+                    eprintln!("looma daemon: {e}");
+                }
+            }
+            UserEvent::Pause => {
+                if let Some(h) = &mut self.hotkeys {
+                    h.clear();
+                }
+            }
+            UserEvent::Reload => self.reload(),
             UserEvent::Quit => event_loop.exit(),
         }
     }
@@ -254,23 +444,17 @@ impl ApplicationHandler<UserEvent> for App {
     fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
 }
 
-/// Register the global hotkey and forward presses into the loop.
-/// The returned manager must stay alive for the registration to hold.
-fn register_hotkey(proxy: EventLoopProxy<UserEvent>) -> Result<GlobalHotKeyManager, String> {
-    let manager = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
-    let (mods, code) = hotkey_spec();
-    let hotkey = HotKey::new(Some(mods), code);
-    let id = hotkey.id();
-    manager.register(hotkey).map_err(|e| e.to_string())?;
-    GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
-        if e.id == id && e.state == HotKeyState::Pressed {
-            let _ = proxy.send_event(UserEvent::Capture);
-        }
-    }));
-    Ok(manager)
+/// Removes the PID file when the daemon exits.
+struct PidFile(std::path::PathBuf);
+
+impl Drop for PidFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 pub fn run() -> Result<(), String> {
+    let signals = block_signals();
     let mut builder = EventLoop::<UserEvent>::with_user_event();
     #[cfg(target_os = "macos")]
     {
@@ -278,18 +462,25 @@ pub fn run() -> Result<(), String> {
         builder.with_activation_policy(ActivationPolicy::Accessory);
     }
     let event_loop = builder.build().map_err(|e| format!("event loop: {e}"))?;
+    watch_signals(signals, event_loop.create_proxy());
+    let _pid = std::fs::write(pid_path(), std::process::id().to_string())
+        .ok()
+        .map(|()| PidFile(pid_path()));
 
-    let _hotkey = if !hotkey_supported(std::env::var_os("WAYLAND_DISPLAY").as_deref()) {
+    let hotkeys = if !hotkey_supported(std::env::var_os("WAYLAND_DISPLAY").as_deref()) {
         eprintln!(
             "looma daemon: Wayland does not allow global hotkeys; bind `looma capture` \
              to a shortcut in your desktop settings (the tray menu also works)"
         );
         None
     } else {
-        match register_hotkey(event_loop.create_proxy()) {
-            Ok(m) => Some(m),
+        match Hotkeys::new(event_loop.create_proxy()) {
+            Ok(mut h) => {
+                h.apply(&config::load().bindings());
+                Some(h)
+            }
             Err(e) => {
-                eprintln!("looma daemon: warning: could not register the global hotkey: {e}");
+                eprintln!("looma daemon: warning: global hotkeys unavailable: {e}");
                 None
             }
         }
@@ -303,6 +494,7 @@ pub fn run() -> Result<(), String> {
 
     let mut app = App {
         gate: Gate::new(),
+        hotkeys,
         #[cfg(target_os = "macos")]
         proxy: event_loop.create_proxy(),
         #[cfg(target_os = "macos")]
@@ -356,15 +548,10 @@ mod tests {
     }
 
     #[test]
-    fn hotkey_is_primary_modifier_shift_2() {
-        let (mods, code) = hotkey_spec();
-        assert_eq!(code, Code::Digit2);
-        assert!(mods.contains(Modifiers::SHIFT));
-        if cfg!(target_os = "macos") {
-            assert!(mods.contains(Modifiers::META) && !mods.contains(Modifiers::CONTROL));
-        } else {
-            assert!(mods.contains(Modifiers::CONTROL) && !mods.contains(Modifiers::META));
-        }
+    fn each_action_has_its_capture_args() {
+        assert_eq!(capture_args(Action::Region), ["capture"]);
+        assert_eq!(capture_args(Action::Full), ["capture", "--full"]);
+        assert_eq!(capture_args(Action::Choose), ["capture", "--choose"]);
     }
 
     #[test]

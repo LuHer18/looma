@@ -13,13 +13,19 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-/// Where open cards register themselves (one empty file per PID).
-fn registry() -> PathBuf {
+/// Per-user runtime path `looma-<uid>-<name>` (in `$XDG_RUNTIME_DIR`, or
+/// the temp dir).
+pub fn runtime_path(name: &str) -> PathBuf {
     let base = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
     // SAFETY: getuid has no preconditions.
-    base.join(format!("looma-{}-cards", unsafe { libc::getuid() }))
+    base.join(format!("looma-{}-{name}", unsafe { libc::getuid() }))
+}
+
+/// Where open cards register themselves (one empty file per PID).
+fn registry() -> PathBuf {
+    runtime_path("cards")
 }
 
 /// Registration of this card; removed again on drop.
@@ -42,7 +48,7 @@ pub fn register() -> Option<Registration> {
 
 /// Whether `pid` is a running looma process (guards against reused PIDs
 /// from stale registry entries).
-fn is_looma(pid: i32) -> bool {
+pub fn is_looma(pid: i32) -> bool {
     let Ok(ours) = std::env::current_exe() else {
         return false;
     };

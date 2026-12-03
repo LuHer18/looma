@@ -81,7 +81,29 @@ arrives as F13; looma listens for both. On Linux, GNOME and KDE usually grab
 Print Screen themselves. If looma can't register it, the daemon logs a warning;
 free the key in your desktop's settings.
 
-The tray menu offers the same: Capture Region, Capture Full Screen, Quit.
+The tray menu offers Capture Region, Capture Full Screen, Settings… and Quit.
+
+### Changing the shortcuts
+
+Open **Settings…** from the tray menu (or run `looma settings`). Click **+ Add**
+next to an action, press the new shortcut, then **Save**. The daemon picks up
+the change right away. While you record a shortcut, the daemon's hotkeys are
+paused, so pressing a current one records it instead of starting a capture.
+Each action can have several shortcuts, or none.
+
+They are stored in `~/.config/looma/config.toml`, which you can also edit by
+hand (then send the daemon `SIGHUP`, or open and save Settings):
+
+```toml
+[hotkeys]
+region = ["Cmd+Shift+2"]
+full = ["Cmd+Shift+1"]
+choose = ["PrintScreen", "F13"]
+```
+
+Shortcuts are `Cmd`/`Ctrl`/`Alt`/`Shift` plus a key (`2`, `A`, `F13`,
+`PrintScreen`, …). A key without modifiers is only accepted for function keys
+and Print Screen.
 
 ### In the capture overlay
 

@@ -11,6 +11,7 @@ mod annotate;
 mod capture;
 mod cards;
 mod clip;
+mod config;
 mod daemon;
 mod editor;
 mod icons;
@@ -21,6 +22,7 @@ mod pasteboard;
 mod pin;
 mod platform;
 mod preview;
+mod settings;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -30,9 +32,9 @@ looma - lightweight screenshot tool
 
 Usage:
   looma daemon          Run the tray + global hotkey daemon
-                        Cmd+Shift+2 (Ctrl+Shift+2 on Linux): region
-                        Cmd+Shift+1 (Ctrl+Shift+1 on Linux): full screen
-                        Print Screen: choose region or full screen
+                        Defaults: Cmd+Shift+2 region, Cmd+Shift+1 full screen,
+                        Print Screen choose (Ctrl instead of Cmd on Linux);
+                        change them with `looma settings`
   looma capture         Capture the screen and open the selection overlay
   looma capture --full  Capture the whole screen and open the preview card
   looma capture --choose
@@ -46,6 +48,8 @@ Usage:
                         `-` reads the PNG from stdin
   looma clip [--text]   Put a PNG (or text) from stdin on the clipboard (on
                         Linux it stays running until another app replaces it)
+  looma settings        Change the capture shortcuts
+                        (saved in ~/.config/looma/config.toml)
   looma help            Show this help
 ";
 
@@ -58,6 +62,7 @@ enum Command {
     Pin(pin::Source),
     Preview(pin::Source),
     Clip { text: bool },
+    Settings,
     Help,
 }
 
@@ -75,6 +80,7 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String
     match it.next().as_deref() {
         None | Some("help" | "-h" | "--help") => Ok(Command::Help),
         Some("daemon") => Ok(Command::Daemon),
+        Some("settings") => Ok(Command::Settings),
         Some("clip") => match it.next().as_deref() {
             None => Ok(Command::Clip { text: false }),
             Some("--text") => Ok(Command::Clip { text: true }),
@@ -132,6 +138,7 @@ fn main() -> ExitCode {
                 .map(|()| "preview closed".into()),
         ),
         Command::Clip { text } => report(clip::hold(text)),
+        Command::Settings => report(settings::run().map(|()| "settings closed".into())),
         Command::Daemon => report(daemon::run().map(|()| "daemon stopped".into())),
     }
 }
@@ -196,6 +203,7 @@ mod tests {
     fn parses_subcommands() {
         assert_eq!(parse(&[]), Ok(Command::Help));
         assert_eq!(parse(&["daemon"]), Ok(Command::Daemon));
+        assert_eq!(parse(&["settings"]), Ok(Command::Settings));
         assert_eq!(parse(&["capture"]), Ok(Command::Capture { save: None }));
         assert_eq!(parse(&["capture", "--full"]), Ok(Command::CaptureFull));
         assert_eq!(parse(&["capture", "--choose"]), Ok(Command::CaptureChoose));

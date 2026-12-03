@@ -242,6 +242,25 @@ pub fn grip(p: &egui::Painter, c: Pos2) {
     }
 }
 
+/// looma's app icon (`assets/icon.png`), shown in the Dock / taskbar for its
+/// windows.
+pub fn app_icon() -> std::sync::Arc<egui::IconData> {
+    let icon = image::load_from_memory_with_format(
+        include_bytes!("../assets/icon.png"),
+        image::ImageFormat::Png,
+    )
+    .map(|img| {
+        let img = img.to_rgba8();
+        egui::IconData {
+            width: img.width(),
+            height: img.height(),
+            rgba: img.into_raw(),
+        }
+    })
+    .unwrap_or_default();
+    std::sync::Arc::new(icon)
+}
+
 /// A square toolbar button showing `icon`; `selected` highlights it.
 pub fn button(ui: &mut egui::Ui, icon: Icon, selected: bool, tip: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::click());
@@ -262,4 +281,14 @@ pub fn button(ui: &mut egui::Ui, icon: Icon, selected: bool, tip: &str) -> egui:
     };
     draw(painter, icon, rect.center(), ICON, fill);
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn app_icon_is_embedded() {
+        let icon = super::app_icon();
+        assert_eq!((icon.width, icon.height), (256, 256));
+        assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+    }
 }

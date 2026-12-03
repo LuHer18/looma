@@ -15,6 +15,7 @@ use crate::config::{self, Action, Config};
 pub fn run() -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_icon(crate::icons::app_icon())
             .with_title("looma settings")
             .with_inner_size([600.0, 270.0])
             .with_resizable(false)

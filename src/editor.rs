@@ -320,6 +320,19 @@ impl Editor {
                     event = Some(ev);
                 }
             }
+            // The rest of the toolbar row moves the (borderless) window.
+            let mut rest = ui.available_rect_before_wrap();
+            rest.max.y = rest.min.y + 30.0;
+            if rest.width() >= 24.0 {
+                let handle = ui.allocate_rect(rest, egui::Sense::click_and_drag());
+                icons::grip(ui.painter(), rest.center());
+                if handle.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                }
+                if handle.drag_started() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+            }
         });
         event
     }

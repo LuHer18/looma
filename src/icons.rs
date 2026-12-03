@@ -4,6 +4,7 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, vec2};
 
 pub const ICON: Color32 = Color32::from_gray(225);
+pub const MUTED: Color32 = Color32::from_gray(140);
 pub const HOVER: Color32 = Color32::from_gray(62);
 pub const SELECTED: Color32 = Color32::from_rgb(48, 98, 170);
 
@@ -191,6 +192,15 @@ pub fn draw(p: &egui::Painter, icon: Icon, c: Pos2, color: Color32, fill: Color3
                 [c + vec2(-7.0, 0.0), c + vec2(7.0, 0.0)],
                 Stroke::new(w, color),
             );
+        }
+    }
+}
+
+/// Six-dot grip that hints the window can be dragged from here.
+pub fn grip(p: &egui::Painter, c: Pos2) {
+    for row in [-2.5, 2.5] {
+        for col in [-7.0, 0.0, 7.0] {
+            p.circle_filled(c + vec2(col, row), 1.6, MUTED);
         }
     }
 }

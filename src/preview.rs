@@ -18,7 +18,7 @@ use image::RgbaImage;
 
 use crate::capture;
 use crate::editor::{self, Editor};
-use crate::icons::{self, HOVER, ICON, Icon};
+use crate::icons::{self, HOVER, ICON, Icon, MUTED};
 use crate::overlay::{self, Action, Outcome};
 
 const CARD_W: f32 = 320.0;
@@ -33,7 +33,6 @@ const RADIUS: u8 = 18;
 
 const BG: Color32 = Color32::from_rgba_premultiplied(36, 36, 39, 248);
 const BORDER: Color32 = Color32::from_gray(72);
-const MUTED: Color32 = Color32::from_gray(140);
 
 /// Thumbnail size (points) for an image of `px` pixels: fills the card width,
 /// at most `THUMB_MAX_H` tall, never enlarged past 1 point per pixel.
@@ -414,7 +413,7 @@ impl Card {
                     ICON,
                 );
             }
-            None => draw_handle(&painter, pos2(header.center().x, header.center().y + 1.0)),
+            None => icons::grip(&painter, pos2(header.center().x, header.center().y + 1.0)),
         }
 
         // Thumbnail, centred in its slot.
@@ -476,15 +475,6 @@ impl Card {
             return None;
         }
         pressed.or(keys.ok().flatten())
-    }
-}
-
-/// Six-dot grip that hints the card can be dragged.
-fn draw_handle(p: &egui::Painter, c: Pos2) {
-    for row in [-2.5, 2.5] {
-        for col in [-7.0, 0.0, 7.0] {
-            p.circle_filled(c + vec2(col, row), 1.6, MUTED);
-        }
     }
 }
 

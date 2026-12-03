@@ -20,18 +20,53 @@ use winit::window::WindowId;
 /// Events forwarded into the winit loop from the hotkey / tray callbacks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UserEvent {
-    Capture,
+    /// Drag a region in the overlay.
+    CaptureRegion,
+    /// The whole screen, straight to the preview card.
+    CaptureFull,
+    /// Overlay with a region / full-screen chooser (Print Screen).
+    CaptureChoose,
     Quit,
 }
 
-/// Global hotkey definition: Cmd+Shift+2 on macOS, Ctrl+Shift+2 elsewhere.
-fn hotkey_spec() -> (Modifiers, Code) {
-    let primary = if cfg!(target_os = "macos") {
+/// Cmd on macOS, Ctrl elsewhere.
+fn primary() -> Modifiers {
+    if cfg!(target_os = "macos") {
         Modifiers::META
     } else {
         Modifiers::CONTROL
+    }
+}
+
+/// Main hotkey (region): Cmd+Shift+2 on macOS, Ctrl+Shift+2 elsewhere.
+fn hotkey_spec() -> (Modifiers, Code) {
+    (primary() | Modifiers::SHIFT, Code::Digit2)
+}
+
+/// Full-screen hotkey: Cmd+Shift+1 on macOS, Ctrl+Shift+1 elsewhere.
+fn full_hotkey_spec() -> (Modifiers, Code) {
+    (primary() | Modifiers::SHIFT, Code::Digit1)
+}
+
+/// Every global hotkey: region, full screen, and the Print Screen key, which
+/// opens the overlay with a region / full-screen chooser. On macOS a PC
+/// keyboard's Print Screen key arrives as F13, so both are registered.
+fn hotkeys() -> Vec<(Option<Modifiers>, Code, UserEvent)> {
+    let (rm, rc) = hotkey_spec();
+    let (fm, fc) = full_hotkey_spec();
+    let mut keys = vec![
+        (Some(rm), rc, UserEvent::CaptureRegion),
+        (Some(fm), fc, UserEvent::CaptureFull),
+    ];
+    let print: &[Code] = if cfg!(target_os = "macos") {
+        &[Code::PrintScreen, Code::F13]
+    } else {
+        &[Code::PrintScreen]
     };
-    (primary | Modifiers::SHIFT, Code::Digit2)
+    for &key in print {
+        keys.push((None, key, UserEvent::CaptureChoose));
+    }
+    keys
 }
 
 /// Whether a global hotkey can be grabbed: not inside a Linux Wayland session
@@ -77,10 +112,15 @@ impl<C: Running> Gate<C> {
 }
 
 /// Spawn `<current exe> capture` with all stdio detached.
-fn spawn_capture() -> Result<Child, String> {
+fn spawn_capture(mode: UserEvent) -> Result<Child, String> {
     let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+    let args: &[&str] = match mode {
+        UserEvent::CaptureFull => &["capture", "--full"],
+        UserEvent::CaptureChoose => &["capture", "--choose"],
+        _ => &["capture"],
+    };
     Command::new(exe)
-        .arg("capture")
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         // Keep children's warnings and errors in the daemon's stderr/log.
@@ -124,8 +164,8 @@ fn argb_light(rgba: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// Linux tray (StatusNotifierItem over D-Bus): click or "Capture" starts a
-/// capture, "Quit looma" stops the daemon.
+/// Linux tray (StatusNotifierItem over D-Bus): a click starts a region
+/// capture; the menu offers region, full screen and quit.
 #[cfg(target_os = "linux")]
 struct LinuxTray(EventLoopProxy<UserEvent>);
 
@@ -146,7 +186,7 @@ impl ksni::Tray for LinuxTray {
         }]
     }
     fn activate(&mut self, _x: i32, _y: i32) {
-        let _ = self.0.send_event(UserEvent::Capture);
+        let _ = self.0.send_event(UserEvent::CaptureRegion);
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::StandardItem;
@@ -161,7 +201,8 @@ impl ksni::Tray for LinuxTray {
             .into()
         };
         vec![
-            item("Capture", UserEvent::Capture),
+            item("Capture Region (Ctrl+Shift+2)", UserEvent::CaptureRegion),
+            item("Capture Full Screen (Ctrl+Shift+1)", UserEvent::CaptureFull),
             ksni::MenuItem::Separator,
             item("Quit looma", UserEvent::Quit),
         ]
@@ -185,11 +226,11 @@ struct App {
 }
 
 impl App {
-    fn trigger_capture(&mut self) {
+    fn trigger_capture(&mut self, mode: UserEvent) {
         if !self.gate.ready() {
             return;
         }
-        match spawn_capture() {
+        match spawn_capture(mode) {
             Ok(child) => self.gate.set(child),
             Err(e) => eprintln!("looma daemon: {e}"),
         }
@@ -197,20 +238,28 @@ impl App {
 
     #[cfg(target_os = "macos")]
     fn build_tray(&mut self) -> Result<(), String> {
+        use tray_icon::menu::accelerator::Accelerator;
         use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
         use tray_icon::{Icon, TrayIconBuilder};
 
-        let capture = MenuItem::new("Capture", true, None);
+        // The accelerators only label the items with their global shortcuts.
+        let (mods, code) = hotkey_spec();
+        let region = MenuItem::new("Capture Region", true, Some(Accelerator::new(mods, code)));
+        let (fm, fc) = full_hotkey_spec();
+        let full = MenuItem::new("Capture Full Screen", true, Some(Accelerator::new(fm, fc)));
         let quit = MenuItem::new("Quit looma", true, None);
         let menu = Menu::new();
-        menu.append_items(&[&capture, &PredefinedMenuItem::separator(), &quit])
+        menu.append_items(&[&region, &full, &PredefinedMenuItem::separator(), &quit])
             .map_err(|e| format!("tray menu: {e}"))?;
 
-        let (capture_id, quit_id) = (capture.id().clone(), quit.id().clone());
+        let (region_id, full_id, quit_id) =
+            (region.id().clone(), full.id().clone(), quit.id().clone());
         let proxy = self.proxy.clone();
         MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
-            let ev = if e.id == capture_id {
-                UserEvent::Capture
+            let ev = if e.id == region_id {
+                UserEvent::CaptureRegion
+            } else if e.id == full_id {
+                UserEvent::CaptureFull
             } else if e.id == quit_id {
                 UserEvent::Quit
             } else {
@@ -246,7 +295,9 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
-            UserEvent::Capture => self.trigger_capture(),
+            UserEvent::CaptureRegion | UserEvent::CaptureFull | UserEvent::CaptureChoose => {
+                self.trigger_capture(event)
+            }
             UserEvent::Quit => event_loop.exit(),
         }
     }
@@ -254,17 +305,28 @@ impl ApplicationHandler<UserEvent> for App {
     fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
 }
 
-/// Register the global hotkey and forward presses into the loop.
-/// The returned manager must stay alive for the registration to hold.
+/// Register the global hotkeys and forward presses into the loop. Keys that
+/// another app already owns are skipped with a warning. The returned manager
+/// must stay alive for the registrations to hold.
 fn register_hotkey(proxy: EventLoopProxy<UserEvent>) -> Result<GlobalHotKeyManager, String> {
     let manager = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
-    let (mods, code) = hotkey_spec();
-    let hotkey = HotKey::new(Some(mods), code);
-    let id = hotkey.id();
-    manager.register(hotkey).map_err(|e| e.to_string())?;
+    let mut bound = Vec::new();
+    for (mods, code, ev) in hotkeys() {
+        let hotkey = HotKey::new(mods, code);
+        match manager.register(hotkey) {
+            Ok(()) => bound.push((hotkey.id(), ev)),
+            Err(e) => eprintln!("looma daemon: warning: hotkey {hotkey:?} unavailable: {e}"),
+        }
+    }
+    if bound.is_empty() {
+        return Err("no hotkey could be registered".into());
+    }
     GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
-        if e.id == id && e.state == HotKeyState::Pressed {
-            let _ = proxy.send_event(UserEvent::Capture);
+        if e.state != HotKeyState::Pressed {
+            return;
+        }
+        if let Some(&(_, ev)) = bound.iter().find(|(id, _)| *id == e.id) {
+            let _ = proxy.send_event(ev);
         }
     }));
     Ok(manager)
@@ -353,6 +415,22 @@ mod tests {
         child.kill().unwrap();
         child.wait().unwrap();
         assert!(!child.is_running());
+    }
+
+    #[test]
+    fn hotkeys_cover_region_full_and_print_screen() {
+        let keys = hotkeys();
+        let (rm, rc) = hotkey_spec();
+        let (fm, fc) = full_hotkey_spec();
+        assert_eq!(fc, Code::Digit1);
+        assert_eq!(fm, rm);
+        assert!(keys.contains(&(Some(rm), rc, UserEvent::CaptureRegion)));
+        assert!(keys.contains(&(Some(fm), fc, UserEvent::CaptureFull)));
+        assert!(keys.contains(&(None, Code::PrintScreen, UserEvent::CaptureChoose)));
+        assert_eq!(
+            keys.iter().any(|k| k.1 == Code::F13),
+            cfg!(target_os = "macos")
+        );
     }
 
     #[test]

@@ -30,8 +30,13 @@ looma - lightweight screenshot tool
 
 Usage:
   looma daemon          Run the tray + global hotkey daemon
-                        (Cmd+Shift+2 on macOS, Ctrl+Shift+2 elsewhere starts a capture)
+                        Cmd+Shift+2 (Ctrl+Shift+2 on Linux): region
+                        Cmd+Shift+1 (Ctrl+Shift+1 on Linux): full screen
+                        Print Screen: choose region or full screen
   looma capture         Capture the screen and open the selection overlay
+  looma capture --full  Capture the whole screen and open the preview card
+  looma capture --choose
+                        Overlay with a region / full-screen chooser
   looma capture --save <file.png>
                         Capture the primary monitor straight to a PNG file
   looma pin <file.png>  Pin an image in an always-on-top window
@@ -48,6 +53,8 @@ Usage:
 enum Command {
     Daemon,
     Capture { save: Option<PathBuf> },
+    CaptureFull,
+    CaptureChoose,
     Pin(pin::Source),
     Preview(pin::Source),
     Clip { text: bool },
@@ -79,6 +86,8 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String
             .ok_or_else(|| "preview: missing <file.png>".to_string()),
         Some("capture") => match it.next().as_deref() {
             None => Ok(Command::Capture { save: None }),
+            Some("--full") => Ok(Command::CaptureFull),
+            Some("--choose") => Ok(Command::CaptureChoose),
             Some("--save") => it
                 .next()
                 .map(|p| Command::Capture {
@@ -109,7 +118,9 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Command::Capture { save: Some(path) } => report(save_full_screen(&path)),
-        Command::Capture { save: None } => report(capture_interactive()),
+        Command::Capture { save: None } => report(capture_interactive(false)),
+        Command::CaptureChoose => report(capture_interactive(true)),
+        Command::CaptureFull => report(capture_full()),
         Command::Pin(source) => report(
             pin::load(&source)
                 .and_then(pin::run)
@@ -147,11 +158,29 @@ fn save_full_screen(path: &Path) -> Result<String, String> {
     Ok(format!("saved {}", path.display()))
 }
 
-fn capture_interactive() -> Result<String, String> {
+/// Whole primary screen straight to the preview card (copied, like a region).
+fn capture_full() -> Result<String, String> {
+    cards::close_all();
+    let shot = capture::primary(capture::capture_monitors()?).ok_or("no monitors found")?;
+    let (w, h) = shot.image.dimensions();
+    let outcome = overlay::Outcome {
+        action: overlay::Action::Preview,
+        rect: capture::Rect {
+            x: 0,
+            y: 0,
+            w: i64::from(w),
+            h: i64::from(h),
+        },
+        annotations: Vec::new(),
+    };
+    overlay::apply(outcome, &shot.image)
+}
+
+fn capture_interactive(choose: bool) -> Result<String, String> {
     // A new capture replaces any open preview card (and keeps it out of the shot).
     cards::close_all();
     let shot = capture::primary(capture::capture_monitors()?).ok_or("no monitors found")?;
-    let action = overlay::run(&shot)?;
+    let action = overlay::run(&shot, choose)?;
     overlay::apply(action, &shot.image)
 }
 
@@ -168,6 +197,8 @@ mod tests {
         assert_eq!(parse(&[]), Ok(Command::Help));
         assert_eq!(parse(&["daemon"]), Ok(Command::Daemon));
         assert_eq!(parse(&["capture"]), Ok(Command::Capture { save: None }));
+        assert_eq!(parse(&["capture", "--full"]), Ok(Command::CaptureFull));
+        assert_eq!(parse(&["capture", "--choose"]), Ok(Command::CaptureChoose));
         assert_eq!(
             parse(&["capture", "--save", "s.png"]),
             Ok(Command::Capture {

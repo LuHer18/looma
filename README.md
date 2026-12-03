@@ -61,13 +61,27 @@ sudo apt install build-essential pkg-config clang libclang-dev \
 ```sh
 looma daemon               # tray icon + global hotkey (run this at login)
 looma capture              # interactive capture right now
+looma capture --full       # full screen to the preview card
+looma capture --choose     # overlay with the region / full-screen bar
 looma capture --save f.png # full screen straight to a file, no UI
 looma pin f.png            # pin an image (or `looma pin -` to read stdin)
 looma preview f.png        # open the preview card for an image
 ```
 
-Global hotkey: **Cmd+Shift+2** on macOS, **Ctrl+Shift+2** on Linux X11. On
-Wayland, see below.
+Global hotkeys (Ctrl instead of Cmd on Linux X11; on Wayland, see below):
+
+| Key | Action |
+|---|---|
+| Cmd+Shift+2 | capture a region |
+| Cmd+Shift+1 | capture the full screen (straight to the preview card) |
+| Print Screen | choose: a bar offers Region (drag) or Full Screen (click or F) |
+
+Mac keyboards have no Print Screen key. On a PC keyboard plugged into a Mac it
+arrives as F13; looma listens for both. On Linux, GNOME and KDE usually grab
+Print Screen themselves. If looma can't register it, the daemon logs a warning;
+free the key in your desktop's settings.
+
+The tray menu offers the same: Capture Region, Capture Full Screen, Quit.
 
 ### In the capture overlay
 

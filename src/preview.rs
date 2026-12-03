@@ -74,6 +74,7 @@ pub fn run(img: RgbaImage) -> Result<(), String> {
     let px = [img.width(), img.height()];
     let size = card_size(px);
     let mut viewport = egui::ViewportBuilder::default()
+        .with_icon(crate::icons::app_icon())
         .with_title("looma")
         .with_decorations(false)
         .with_transparent(true)

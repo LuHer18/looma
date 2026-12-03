@@ -154,30 +154,21 @@ fn capture_args(action: Action) -> &'static [&'static str] {
     }
 }
 
-/// Pixel size of the (square) tray icon.
-const ICON_SIZE: u32 = 18;
+/// Pixel size of the (square) tray icon: 18 pt at 2x, so it stays sharp on
+/// Retina screens (tray-icon shows it 18 pt tall).
+const ICON_SIZE: u32 = 36;
 
-/// Monochrome template icon (RGBA, black + alpha): a viewfinder with four
-/// corner brackets and a centre dot. macOS tints template icons itself.
+/// Monochrome template icon (RGBA, black + alpha): looma's "L" crop corner
+/// (`assets/tray.png`, drawn by `assets/make_icons.swift`). macOS tints
+/// template icons itself.
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn icon_rgba() -> Vec<u8> {
-    let n = ICON_SIZE;
-    let (lo, hi, arm) = (2, n - 3, 5); // bracket box [lo, hi], arm length
-    let mut px = vec![0u8; (n * n * 4) as usize];
-    for y in 0..n {
-        for x in 0..n {
-            let near_x = x < lo + arm && x >= lo || x >= hi + 1 - arm && x <= hi;
-            let near_y = y < lo + arm && y >= lo || y >= hi + 1 - arm && y <= hi;
-            let edge_x = x == lo || x == hi;
-            let edge_y = y == lo || y == hi;
-            let bracket = (edge_x && near_y) || (edge_y && near_x);
-            let dot = (8..=9).contains(&x) && (8..=9).contains(&y);
-            if bracket || dot {
-                px[((y * n + x) * 4 + 3) as usize] = 255;
-            }
-        }
-    }
-    px
+    image::load_from_memory_with_format(
+        include_bytes!("../assets/tray.png"),
+        image::ImageFormat::Png,
+    )
+    .map(|img| img.to_rgba8().into_raw())
+    .unwrap_or_else(|_| vec![0; (ICON_SIZE * ICON_SIZE * 4) as usize])
 }
 
 /// The template icon as SNI pixmap data (ARGB32, network byte order) drawn in
@@ -581,7 +572,9 @@ mod tests {
         assert!(alphas.contains(&255), "has drawn pixels");
         assert!(alphas.contains(&0), "has transparent pixels");
         assert!(
-            px.chunks(4).all(|p| p[..3] == [0, 0, 0]),
+            px.chunks(4)
+                .filter(|p| p[3] > 0)
+                .all(|p| p[..3] == [0, 0, 0]),
             "monochrome black"
         );
     }

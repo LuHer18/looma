@@ -58,6 +58,7 @@ pub fn run(shot: &MonitorShot, choose: bool) -> Result<Outcome, String> {
     let logical = egui::vec2(w as f32 / scale, h as f32 / scale);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_icon(crate::icons::app_icon())
             .with_title("looma")
             .with_decorations(false)
             .with_always_on_top()

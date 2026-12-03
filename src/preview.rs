@@ -332,7 +332,10 @@ impl Card {
             Ok(text) => {
                 println!("copied {} characters of text", text.chars().count());
                 self.status = Some("Text copied ✓".into());
-                self.close_at = Some(Instant::now() + Duration::from_millis(900));
+                let delay = Duration::from_millis(900);
+                self.close_at = Some(Instant::now() + delay);
+                // Nothing else will wake the UI, so schedule the closing frame.
+                ctx.request_repaint_after(delay);
             }
             Err(e) => self.status = Some(e),
         }

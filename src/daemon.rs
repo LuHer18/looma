@@ -83,7 +83,8 @@ fn spawn_capture() -> Result<Child, String> {
         .arg("capture")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        // Keep children's warnings and errors in the daemon's stderr/log.
+        .stderr(Stdio::inherit())
         .spawn()
         .map_err(|e| format!("spawning capture: {e}"))
 }

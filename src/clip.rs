@@ -88,7 +88,8 @@ pub fn spawn_helper(args: &[&str], input: &[u8], what: &str) -> Result<(), Strin
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        // Errors from helpers end up wherever ours go (e.g. the daemon log).
+        .stderr(Stdio::inherit())
         .spawn()
         .map_err(|e| format!("{what}: starting helper: {e}"))?;
     let mut stdin = child.stdin.take().ok_or(format!("{what}: no stdin"))?;

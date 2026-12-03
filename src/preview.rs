@@ -205,8 +205,12 @@ impl eframe::App for Card {
         let ctx = ui.ctx().clone();
         // Pasted somewhere: the card has done its job (not while editing).
         #[cfg(target_os = "macos")]
+        if let Some(wait) = self.promise.as_mut().and_then(|p| p.poll()) {
+            ctx.request_repaint_after(wait);
+        }
+        #[cfg(target_os = "macos")]
         if matches!(self.mode, Mode::Card) && self.promise.as_ref().is_some_and(|p| p.pasted()) {
-            println!("pasted; closing preview");
+            eprintln!("looma preview: closing (pasted)");
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
@@ -474,6 +478,8 @@ impl Card {
             })
         });
         if close_resp.clicked() || keys.is_err() {
+            let why = if keys.is_err() { "Esc" } else { "close button" };
+            eprintln!("looma preview: closing ({why})");
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return None;
         }

@@ -16,6 +16,7 @@ pub fn run() -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(crate::icons::app_icon())
+            .with_app_id(crate::login::BUNDLE_ID)
             .with_title("looma settings")
             .with_inner_size([600.0, 270.0])
             .with_resizable(false)

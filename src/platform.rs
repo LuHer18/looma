@@ -81,3 +81,42 @@ mod imp {
 }
 
 pub use imp::{FocusGuard, enter_overlay_mode, remember_focus, work_area};
+
+/// Path to the looma binary, for spawning child processes. On Linux, once the
+/// binary is replaced (a rebuild or an upgrade) while this process runs,
+/// `current_exe` reads `/path/looma (deleted)`; the new binary sits at the
+/// original path, so spawn that one.
+pub fn looma_exe() -> std::io::Result<std::path::PathBuf> {
+    std::env::current_exe().map(strip_deleted)
+}
+
+fn strip_deleted(exe: std::path::PathBuf) -> std::path::PathBuf {
+    if cfg!(target_os = "linux") && !exe.exists() {
+        if let Some(live) = exe.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
+            return live.into();
+        }
+    }
+    exe
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn existing_path_is_kept() {
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(strip_deleted(exe.clone()), exe);
+    }
+
+    #[test]
+    fn deleted_suffix_is_stripped_on_linux() {
+        let gone = std::path::PathBuf::from("/nonexistent/looma (deleted)");
+        let want = if cfg!(target_os = "linux") {
+            "/nonexistent/looma"
+        } else {
+            "/nonexistent/looma (deleted)"
+        };
+        assert_eq!(strip_deleted(gone), std::path::PathBuf::from(want));
+    }
+}

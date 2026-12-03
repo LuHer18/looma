@@ -3,10 +3,15 @@
 #
 #   scripts/package-macos.sh            → build/looma.app, build/looma-<version>.dmg
 #
-# The app is ad-hoc signed, which is enough to run it on this Mac and to
-# share it (the other Mac shows a one-time "unidentified developer" prompt).
-# With an Apple Developer ID, set LOOMA_SIGN_IDENTITY="Developer ID
-# Application: …" to sign with it instead (then notarize the .dmg).
+# By default the app is ad-hoc signed, which is enough to run it and to share
+# it (the other Mac shows a one-time "unidentified developer" prompt). But an
+# ad-hoc signature is pinned to the binary's hash, so macOS treats every new
+# build as a different app and asks for Screen Recording again.
+#
+# To keep the permission across updates, sign with a stable identity:
+#   LOOMA_SIGN_IDENTITY="looma Self-Signed"   a self-signed code signing cert
+#                                             created in Keychain Access
+#   LOOMA_SIGN_IDENTITY="Developer ID Application: …"   (then notarize the .dmg)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -70,11 +75,16 @@ EOF
 
 echo "==> sign"
 IDENTITY="${LOOMA_SIGN_IDENTITY:--}"
-if [ "$IDENTITY" = "-" ]; then
-    codesign --force --sign - --identifier "$BUNDLE_ID" "$APP"
-else
+case "$IDENTITY" in
+"Developer ID"*)
     codesign --force --options runtime --timestamp --sign "$IDENTITY" --identifier "$BUNDLE_ID" "$APP"
-fi
+    ;;
+*)
+    # Ad-hoc ("-") or a local self-signed certificate.
+    codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID" "$APP"
+    ;;
+esac
+codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => /    designated requirement: /p'
 codesign --verify --strict "$APP"
 
 echo "==> dmg"

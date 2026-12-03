@@ -1,6 +1,6 @@
 [package]
 name = "looma"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 [dependencies]
@@ -18,6 +18,10 @@ libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3.8", default-features = false, features = ["blocking", "async-io"] }
+# Already built for xcap's Wayland capture; adds only the shortcuts portal.
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "global_shortcuts"] }
+async-channel = "2"
+futures-lite = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tray-icon = { version = "0.27", default-features = false }

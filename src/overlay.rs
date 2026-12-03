@@ -48,7 +48,6 @@ impl Outcome {
     }
 }
 
-/// Show the overlay for `shot` and block until the user decides.
 /// Show the overlay for `shot` and block until the user decides. With
 /// `choose`, a bar at the top offers region or full-screen capture (the
 /// Print Screen key).
@@ -56,16 +55,23 @@ pub fn run(shot: &MonitorShot, choose: bool) -> Result<Outcome, String> {
     let (w, h) = shot.image.dimensions();
     let scale = if shot.scale > 0.0 { shot.scale } else { 1.0 };
     let logical = egui::vec2(w as f32 / scale, h as f32 / scale);
+    let viewport = egui::ViewportBuilder::default()
+        .with_icon(crate::icons::app_icon())
+        .with_app_id(crate::login::BUNDLE_ID)
+        .with_title("looma")
+        .with_decorations(false)
+        .with_always_on_top()
+        .with_taskbar(false)
+        .with_position(egui::pos2(shot.x as f32, shot.y as f32))
+        .with_inner_size(logical)
+        .with_active(true);
+    // Wayland ignores window positions and lets the compositor place (and
+    // tile) a normal window under its panels; X11 window managers may too.
+    // Fullscreen covers the whole monitor, panels included.
+    #[cfg(target_os = "linux")]
+    let viewport = viewport.with_fullscreen(true);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_icon(crate::icons::app_icon())
-            .with_title("looma")
-            .with_decorations(false)
-            .with_always_on_top()
-            .with_taskbar(false)
-            .with_position(egui::pos2(shot.x as f32, shot.y as f32))
-            .with_inner_size(logical)
-            .with_active(true),
+        viewport,
         ..Default::default()
     };
     let pixels =

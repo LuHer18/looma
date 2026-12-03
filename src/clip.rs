@@ -83,7 +83,7 @@ fn image_data(img: &RgbaImage) -> arboard::ImageData<'_> {
 /// so only that small process stays alive after this one exits.
 pub fn spawn_helper(args: &[&str], input: &[u8], what: &str) -> Result<(), String> {
     use std::io::Write;
-    let exe = std::env::current_exe().map_err(|e| format!("{what}: locating looma: {e}"))?;
+    let exe = crate::platform::looma_exe().map_err(|e| format!("{what}: locating looma: {e}"))?;
     let mut child = Command::new(exe)
         .args(args)
         .stdin(Stdio::piped())

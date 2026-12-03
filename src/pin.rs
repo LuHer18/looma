@@ -75,6 +75,7 @@ pub fn run(img: RgbaImage) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(crate::icons::app_icon())
+            .with_app_id(crate::login::BUNDLE_ID)
             .with_title("looma pin")
             .with_decorations(false)
             .with_always_on_top()

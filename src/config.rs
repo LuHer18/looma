@@ -32,7 +32,8 @@ pub enum Action {
 impl Action {
     pub const ALL: [Action; 3] = [Action::Region, Action::Full, Action::Choose];
 
-    fn key(self) -> &'static str {
+    /// The action's name in the config file (and its portal shortcut id).
+    pub fn key(self) -> &'static str {
         match self {
             Action::Region => "region",
             Action::Full => "full",

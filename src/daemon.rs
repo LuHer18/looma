@@ -9,8 +9,9 @@
 //! SIGUSR1 while it records a shortcut (hotkeys paused, so pressing the old
 //! one does not start a capture) and SIGHUP when done (config reloaded).
 //!
-//! Wayland forbids global key grabs, so there no hotkey is registered:
-//! bind `looma capture` to a shortcut in the desktop settings instead.
+//! Wayland forbids global key grabs, so there the shortcuts go through the
+//! desktop's GlobalShortcuts portal instead (`portal_keys.rs`), and the
+//! tray's Settings… opens the desktop's own shortcut dialog.
 
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -30,7 +31,7 @@ enum UserEvent {
     Capture(Action),
     /// Open the settings window.
     Settings,
-    /// Turn "Open at Login" on or off (macOS).
+    /// Turn "Open at Login" on or off (macOS; Linux toggles it in the tray).
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     ToggleLogin,
     /// Unregister the hotkeys (settings is recording a shortcut).
@@ -138,7 +139,7 @@ impl<C: Running> Gate<C> {
 
 /// Spawn `<current exe> <args>` with stdin/stdout detached.
 fn spawn_looma(args: &[&str]) -> Result<Child, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+    let exe = crate::platform::looma_exe().map_err(|e| format!("current_exe: {e}"))?;
     Command::new(exe)
         .args(args)
         .stdin(Stdio::null())
@@ -186,7 +187,11 @@ fn argb_light(rgba: &[u8]) -> Vec<u8> {
 /// Linux tray (StatusNotifierItem over D-Bus): a click starts a region
 /// capture; the menu offers region, full screen and quit.
 #[cfg(target_os = "linux")]
-struct LinuxTray(EventLoopProxy<UserEvent>);
+struct LinuxTray {
+    proxy: EventLoopProxy<UserEvent>,
+    /// "Open at Login" check mark (the autostart entry exists).
+    login: bool,
+}
 
 #[cfg(target_os = "linux")]
 impl ksni::Tray for LinuxTray {
@@ -205,7 +210,7 @@ impl ksni::Tray for LinuxTray {
         }]
     }
     fn activate(&mut self, _x: i32, _y: i32) {
-        let _ = self.0.send_event(UserEvent::Capture(Action::Region));
+        let _ = self.proxy.send_event(UserEvent::Capture(Action::Region));
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::StandardItem;
@@ -213,7 +218,7 @@ impl ksni::Tray for LinuxTray {
             StandardItem {
                 label: label.into(),
                 activate: Box::new(move |t: &mut Self| {
-                    let _ = t.0.send_event(ev);
+                    let _ = t.proxy.send_event(ev);
                 }),
                 ..Default::default()
             }
@@ -224,6 +229,18 @@ impl ksni::Tray for LinuxTray {
             item("Capture Full Screen", UserEvent::Capture(Action::Full)),
             ksni::MenuItem::Separator,
             item("Settings…", UserEvent::Settings),
+            ksni::menu::CheckmarkItem {
+                label: "Open at Login".into(),
+                checked: self.login,
+                activate: Box::new(|t: &mut Self| {
+                    match crate::login::set(!t.login) {
+                        Ok(()) => t.login = !t.login,
+                        Err(e) => eprintln!("looma daemon: {e}"),
+                    }
+                }),
+                ..Default::default()
+            }
+            .into(),
             ksni::MenuItem::Separator,
             item("Quit looma", UserEvent::Quit),
         ]
@@ -235,7 +252,12 @@ fn spawn_linux_tray(
     proxy: EventLoopProxy<UserEvent>,
 ) -> Result<ksni::blocking::Handle<LinuxTray>, String> {
     use ksni::blocking::TrayMethods;
-    LinuxTray(proxy).spawn().map_err(|e| format!("tray: {e}"))
+    LinuxTray {
+        proxy,
+        login: crate::login::enabled(),
+    }
+    .spawn()
+    .map_err(|e| format!("tray: {e}"))
 }
 
 /// The registered global hotkeys and which action each one triggers.
@@ -305,6 +327,9 @@ impl Hotkeys {
 struct App {
     gate: Gate<Child>,
     hotkeys: Option<Hotkeys>,
+    /// Wayland: shortcuts bound through the desktop portal.
+    #[cfg(target_os = "linux")]
+    portal: Option<crate::portal_keys::PortalKeys>,
     #[cfg(target_os = "macos")]
     proxy: EventLoopProxy<UserEvent>,
     #[cfg(target_os = "macos")]
@@ -426,6 +451,12 @@ impl ApplicationHandler<UserEvent> for App {
         match event {
             UserEvent::Capture(action) => self.trigger_capture(action),
             UserEvent::Settings => {
+                #[cfg(target_os = "linux")]
+                if let Some(p) = &self.portal
+                    && p.send(crate::portal_keys::Cmd::Configure)
+                {
+                    return;
+                }
                 if let Err(e) = spawn_looma(&["settings"]) {
                     eprintln!("looma daemon: {e}");
                 }
@@ -490,11 +521,21 @@ pub fn run() -> Result<(), String> {
         .ok()
         .map(|()| PidFile(pid_path()));
 
-    let hotkeys = if !hotkey_supported(std::env::var_os("WAYLAND_DISPLAY").as_deref()) {
-        eprintln!(
-            "looma daemon: Wayland does not allow global hotkeys; bind `looma capture` \
-             to a shortcut in your desktop settings (the tray menu also works)"
-        );
+    let wayland = !hotkey_supported(std::env::var_os("WAYLAND_DISPLAY").as_deref());
+    // The desktop finds looma's name and icon (and the portal its app id)
+    // through this entry.
+    #[cfg(target_os = "linux")]
+    if let Err(e) = crate::login::install_app_entry() {
+        eprintln!("looma daemon: warning: installing the launcher entry: {e}");
+    }
+    #[cfg(target_os = "linux")]
+    let portal = wayland.then(|| {
+        let proxy = event_loop.create_proxy();
+        crate::portal_keys::spawn(&config::load(), move |a| {
+            let _ = proxy.send_event(UserEvent::Capture(a));
+        })
+    });
+    let hotkeys = if wayland {
         None
     } else {
         match Hotkeys::new(event_loop.create_proxy()) {
@@ -518,6 +559,8 @@ pub fn run() -> Result<(), String> {
     let mut app = App {
         gate: Gate::new(),
         hotkeys,
+        #[cfg(target_os = "linux")]
+        portal,
         #[cfg(target_os = "macos")]
         proxy: event_loop.create_proxy(),
         #[cfg(target_os = "macos")]

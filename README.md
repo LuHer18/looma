@@ -36,6 +36,47 @@ RSS also counts shared system frameworks.
 
 Release binary: 3.9 MB (`opt-level = "s"`, LTO, stripped).
 
+## Install on macOS
+
+1. Get `looma-<version>.dmg` (see [Packaging](#packaging-for-macos) to build it).
+2. Open it and drag **looma** onto **Applications**.
+3. Open looma from Applications. It has no window: its icon appears in the
+   menu bar.
+4. **First launch only:** looma isn't signed with an Apple Developer ID, so
+   macOS blocks it with "Apple could not verify…". Click **Done**, then go to
+   System Settings → Privacy & Security, scroll down, click **Open Anyway** next
+   to looma, and confirm. Or in Terminal, run
+   `xattr -dr com.apple.quarantine /Applications/looma.app`.
+5. **First capture:** macOS asks for **Screen Recording** permission. Allow
+   looma in System Settings → Privacy & Security → Screen Recording, then quit
+   looma (menu bar icon → Quit looma) and open it again.
+6. Optional: menu bar icon → **Open at Login**.
+
+Works on macOS 13 (Ventura) or later, on Apple Silicon and Intel.
+
+### Sharing it with a friend
+
+Send them the `.dmg` (AirDrop, a drive link, or a GitHub release) and steps
+2–5 above. Step 4 is the only extra step on their Mac, and it happens once.
+
+## Packaging for macOS
+
+```sh
+scripts/package-macos.sh
+# → build/looma.app (universal: arm64 + x86_64) and build/looma-<version>.dmg
+```
+
+The script builds both architectures, merges them with `lipo`, makes the
+`.icns` from `assets/make_icons.swift`, writes `Info.plist` (a menu bar app
+with no Dock icon), signs ad-hoc and wraps everything in a `.dmg`.
+
+Ad-hoc signatures change with every build, so after installing a new build
+macOS may ask for Screen Recording permission again. A paid Apple Developer
+ID removes that and the first-launch warning: set
+`LOOMA_SIGN_IDENTITY="Developer ID Application: …"`, run the script, then
+notarize the `.dmg` (`xcrun notarytool submit … --wait` and
+`xcrun stapler staple`).
+
 ## Build
 
 Requires Rust (stable, edition 2024).

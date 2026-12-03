@@ -15,6 +15,8 @@ mod config;
 mod daemon;
 mod editor;
 mod icons;
+#[cfg(target_os = "macos")]
+mod login;
 mod ocr;
 mod overlay;
 #[cfg(target_os = "macos")]
@@ -110,8 +112,22 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String
     }
 }
 
+/// Launched by double-clicking looma.app (inside a bundle, no command):
+/// run the daemon. Finder may pass a `-psn_…` process serial number.
+fn launched_as_app() -> bool {
+    let in_bundle =
+        std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS/"));
+    let no_command = std::env::args().skip(1).all(|a| a.starts_with("-psn_"));
+    in_bundle && no_command
+}
+
 fn main() -> ExitCode {
-    let cmd = match parse_args(std::env::args().skip(1)) {
+    let args: Vec<String> = if launched_as_app() {
+        vec!["daemon".into()]
+    } else {
+        std::env::args().skip(1).collect()
+    };
+    let cmd = match parse_args(args) {
         Ok(cmd) => cmd,
         Err(e) => {
             eprintln!("error: {e}\n\n{USAGE}");

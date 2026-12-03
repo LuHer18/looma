@@ -12,6 +12,7 @@ mod capture;
 mod clip;
 mod daemon;
 mod editor;
+mod icons;
 mod ocr;
 mod overlay;
 #[cfg(target_os = "macos")]

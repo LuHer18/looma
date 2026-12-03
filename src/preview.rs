@@ -18,6 +18,7 @@ use image::RgbaImage;
 
 use crate::capture;
 use crate::editor::{self, Editor};
+use crate::icons::{self, HOVER, ICON, Icon};
 use crate::overlay::{self, Action, Outcome};
 
 const CARD_W: f32 = 320.0;
@@ -32,9 +33,7 @@ const RADIUS: u8 = 18;
 
 const BG: Color32 = Color32::from_rgba_premultiplied(36, 36, 39, 248);
 const BORDER: Color32 = Color32::from_gray(72);
-const ICON: Color32 = Color32::from_gray(225);
 const MUTED: Color32 = Color32::from_gray(140);
-const HOVER: Color32 = Color32::from_gray(62);
 
 /// Thumbnail size (points) for an image of `px` pixels: fills the card width,
 /// at most `THUMB_MAX_H` tall, never enlarged past 1 point per pixel.
@@ -151,6 +150,18 @@ enum Button {
     Save,
     Ocr,
     Pin,
+}
+
+impl Button {
+    fn icon(self) -> Icon {
+        match self {
+            Button::Edit => Icon::Edit,
+            Button::Copy => Icon::Copy,
+            Button::Save => Icon::Save,
+            Button::Ocr => Icon::Ocr,
+            Button::Pin => Icon::Pin,
+        }
+    }
 }
 
 const BUTTONS: [(Button, &str); 5] = [
@@ -392,7 +403,7 @@ impl Card {
         if close_resp.hovered() {
             painter.circle_filled(close.center(), 11.0, HOVER);
         }
-        draw_close(&painter, close.center());
+        icons::draw(&painter, Icon::Close, close.center(), ICON, BG);
         match &self.status {
             Some(msg) => {
                 painter.text(
@@ -435,7 +446,7 @@ impl Card {
                 painter.rect_filled(hit, 9, HOVER);
             }
             let color = if busy { MUTED } else { ICON };
-            draw_icon(&painter, *button, c, color);
+            icons::draw(&painter, button.icon(), c, color, BG);
             if resp.clicked() {
                 pressed = Some(*button);
             }
@@ -468,87 +479,11 @@ impl Card {
     }
 }
 
-fn line(p: &egui::Painter, a: Pos2, b: Pos2, color: Color32) {
-    p.line_segment([a, b], Stroke::new(1.7, color));
-}
-
-fn draw_close(p: &egui::Painter, c: Pos2) {
-    let d = 5.0;
-    line(p, c + vec2(-d, -d), c + vec2(d, d), ICON);
-    line(p, c + vec2(-d, d), c + vec2(d, -d), ICON);
-}
-
 /// Six-dot grip that hints the card can be dragged.
 fn draw_handle(p: &egui::Painter, c: Pos2) {
     for row in [-2.5, 2.5] {
         for col in [-7.0, 0.0, 7.0] {
             p.circle_filled(c + vec2(col, row), 1.6, MUTED);
-        }
-    }
-}
-
-fn draw_icon(p: &egui::Painter, button: Button, c: Pos2, color: Color32) {
-    let stroke = Stroke::new(1.7, color);
-    let closed = |pts: Vec<Pos2>| egui::Shape::closed_line(pts, stroke);
-    match button {
-        Button::Edit => {
-            // Pencil: a slanted body with a pointed tip at the bottom-left.
-            let d = vec2(1.0, -1.0).normalized();
-            let n = vec2(1.0, 1.0).normalized() * 2.6;
-            let (a, b) = (c + vec2(-4.0, 4.0), c + vec2(6.0, -6.0));
-            p.add(closed(vec![a + n, b + n, b - n, a - n, a - d * 4.5]));
-            line(p, b - d * 3.0 + n, b - d * 3.0 - n, color);
-        }
-        Button::Copy => {
-            let back = Rect::from_min_size(c + vec2(-7.0, -8.0), vec2(10.0, 12.0));
-            let front = back.translate(vec2(4.0, 4.0));
-            p.rect_stroke(back, 2, stroke, egui::StrokeKind::Middle);
-            p.rect(front, 2, BG, stroke, egui::StrokeKind::Middle);
-        }
-        Button::Save => {
-            // Floppy disk.
-            let body = Rect::from_center_size(c, vec2(15.0, 15.0));
-            p.rect_stroke(body, 3, stroke, egui::StrokeKind::Middle);
-            let shutter = Rect::from_min_size(body.min + vec2(4.0, 0.0), vec2(7.0, 4.5));
-            p.rect_stroke(shutter, 1, stroke, egui::StrokeKind::Middle);
-            let label = Rect::from_min_max(body.min + vec2(3.5, 8.5), body.max - vec2(3.5, 0.0));
-            p.rect_stroke(label, 1, stroke, egui::StrokeKind::Middle);
-        }
-        Button::Ocr => {
-            // Corner brackets around an "a".
-            let r = Rect::from_center_size(c, vec2(17.0, 17.0));
-            let arm = 4.5;
-            for (corner, dx, dy) in [
-                (r.left_top(), 1.0, 1.0),
-                (r.right_top(), -1.0, 1.0),
-                (r.left_bottom(), 1.0, -1.0),
-                (r.right_bottom(), -1.0, -1.0),
-            ] {
-                line(p, corner, corner + vec2(arm * dx, 0.0), color);
-                line(p, corner, corner + vec2(0.0, arm * dy), color);
-            }
-            p.text(
-                c + vec2(0.0, -0.5),
-                egui::Align2::CENTER_CENTER,
-                "a",
-                egui::FontId::proportional(13.0),
-                color,
-            );
-        }
-        Button::Pin => {
-            // Push pin, tilted: head, collar and needle.
-            let d = vec2(-1.0, 1.0).normalized();
-            let n = vec2(1.0, 1.0).normalized();
-            let top = c + vec2(4.0, -4.0);
-            p.add(closed(vec![
-                top + n * 3.0,
-                top + n * 3.0 + d * 5.0,
-                top - n * 3.0 + d * 5.0,
-                top - n * 3.0,
-            ]));
-            let collar = top + d * 5.0;
-            line(p, collar + n * 5.5, collar - n * 5.5, color);
-            line(p, collar, collar + d * 7.0, color);
         }
     }
 }
